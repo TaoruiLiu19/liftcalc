@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "c0331830-69e0-4de5-a603-f3b8f17ce036",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "D:\\学习日志\\吊装\\.archify\\architecture-liftcalc-20261126-144528\\candidate.json",
+  "output": "D:\\学习日志\\吊装\\liftcalc\\docs\\架构图.html",
+  "specification": {
+    "sha256": "7ce8052b1c7266426565a580a525a40c47ff4c560f5ae1ddf7e3f9af3dcb92fc",
+    "bytes": 8129
+  },
+  "artifact": {
+    "sha256": "15a23dd9ef81cca55a798fcd28161e05412e6c9d314bdb0eb0896558d9ce71a0",
+    "bytes": 852248
+  }
+}
