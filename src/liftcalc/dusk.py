@@ -31,6 +31,7 @@ import webbrowser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from liftcalc.core.version import catalog_version
 from liftcalc.data.importer import build_db
 from liftcalc.data.repo import Repo
 from liftcalc.api.service import FORMATS, REPORT_FORMATS, LiftApi
@@ -74,6 +75,21 @@ def _report_fatal(exc: BaseException, title: str = "Liftcalc 启动失败", note
 
 class DesktopApi(LiftApi):
     _window = None
+
+    def save_project(self, project):
+        import webview
+        from liftcalc.api.service import _file_stem
+        doc = self.migrate_case(project)
+        name = _file_stem(doc["editor"]["meta"].get("project"))
+        dest = self._window.create_file_dialog(
+            webview.FileDialog.SAVE, save_filename=name + ".json", file_types=("JSON (*.json)",)
+        )
+        if not dest:
+            return False
+        Path(dest if isinstance(dest,str) else dest[0]).write_text(
+            json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf8"
+        )
+        return True
 
     def export(self, token, fmt):
         import webview
@@ -656,7 +672,8 @@ def main() -> None:
 
     with TemporaryDirectory(prefix="liftcalc-", dir=_temp_base()) as directory:
         db = Path(directory) / "catalog.sqlite"
-        build_db(Path(__file__).parent / "data/pack", db, "bundled")
+        pack = Path(__file__).parent / "data/pack"
+        build_db(pack, db, catalog_version(pack))
         repo = Repo(db)
 
         if mode in ("auto", "native"):

@@ -3,6 +3,7 @@ import App from './App.vue'
 import CadPreview from './EmbeddedCad.vue'
 import { bridgeKey, type Host } from './host'
 import './dusk.css'
+export {openProject,saveProject} from './project'
 
 export function mount(host:HTMLElement,api:Host,css:string) {
   const root = host.shadowRoot ?? host.attachShadow({mode:'open'})

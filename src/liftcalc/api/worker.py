@@ -66,6 +66,8 @@ def dispatch(request, repo, cache_dir=None):
     if action == "version":
         return api.get_version()
     case = request["case"]
+    if action == "migrate":
+        return api.migrate_case(case)
     if action == "validate":
         return api.validate_case(case)
     if action not in ("calculate", "export"):

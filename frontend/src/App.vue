@@ -11,6 +11,29 @@ import {
 } from 'vue'
 import TransferPane from './TransferPane.vue'
 import ModeHome from './ModeHome.vue'
+import {openProject,saveProject} from './project'
+const projectPicker=ref<HTMLInputElement>()
+async function restoreProject(){
+  const picker=projectPicker.value
+  const file=picker?.files?.[0]
+  if(!file||!picker)return
+  picker.value=''
+  try {
+    const draft=openProject(JSON.parse(await file.text()))
+    if(confirm('打开工程将替换当前输入，是否继续？')) api.openProject?.(draft)
+  }catch(e){alert('无法打开工程。'+String(e))}
+}
+async function storeProject(){
+  const project=saveProject(state())
+  try {
+    if(api.saveProject){await api.saveProject(project);return}
+    const url=URL.createObjectURL(new Blob([JSON.stringify(project,null,2)],{type:'application/json'}))
+    const link=document.createElement('a')
+    link.href=url; link.download=(attribution.project||'吊装工程')+'.json'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(url),30000)
+  }catch(e){alert('保存失败。'+String(e))}
+}
 const {api}=hostBridge
 const seed=api.initial ?? {}
 const dual=ref<InstanceType<typeof TransferPane>>()
@@ -292,6 +315,11 @@ async function init() {
     models.value = await hostBridge.api.models()
     if (!form.modelKey && !api.blank && choices.value.length) form.modelKey = choices.value[0].key
     await nextTick()
+    if(restoring && !Object.hasOwn(seed.single??{},'rearOffset'))form.rearOffset=defaultRear.value??''
+    if(restoring && !form.hookChoice){
+      const preset=hookOptions.value.find(h=>h.is_default)
+      if(preset)form.hookChoice=String(preset.mass_t)
+    }
     restoring=false
     api.ready?.({state,home(){mode.value='home'},async calculate(){
       if(mode.value==='dual') await dual.value?.calculate()
@@ -319,7 +347,13 @@ async function save(fmt: string) {
   <header v-if="api.header!==false">
     <b>{{api.brand||'Liftcalc'}}</b><span class="divider"></span><span>吊装复核工作台</span
     >
-    <div class="header-tools"><button v-if="mode!=='home'" @click="mode='home'">← 返回首页</button></div>
+    <div class="header-tools">
+      <template v-if="api.openProject">
+        <input hidden type="file" accept=".json" ref="projectPicker" @change="restoreProject">
+        <button @click="projectPicker?.click()">打开工程</button>
+        <button @click="storeProject">保存工程</button>
+      </template>
+      <button v-if="mode!=='home'" @click="mode='home'">← 返回首页</button></div>
     <select class="theme-select" aria-label="界面主题" v-model="theme"><option value="light">浅色</option><option value="dark">深色</option></select>
   </header>
   <ModeHome v-if="mode==='home'" v-model:project="attribution.project" v-model:designer="attribution.author"

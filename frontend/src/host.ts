@@ -13,6 +13,8 @@ export interface Controller {
   calculate(): Promise<void>
 }
 export interface Host extends Omit<Api,'dxf'> {
+  openProject?(draft:Partial<Draft>):void
+  saveProject?(project:unknown):Promise<boolean>
   dxf?: Api['dxf']
   cad?(id:string): Promise<string>
   initial?: Partial<Draft>

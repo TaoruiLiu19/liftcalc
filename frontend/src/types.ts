@@ -115,6 +115,7 @@ export type TransferResult = {
 export type TransferOutcome = TransferResult | { status: 'unplanned'; report_id: string; summary: string; reasons: string[] }
 export interface Api {
   calculate(input: { kind: 'rail.transfer'; meta?: CaseAttribution; transfer: unknown }): Promise<TransferOutcome>
+  save_project?(project:unknown): Promise<boolean>
   models(): Promise<Model[]>
   calculate(input: Record<string, unknown>): Promise<Snapshot>
   dxf(id: string): Promise<string>

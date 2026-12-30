@@ -6,7 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
 
-from liftcalc.core.version import engine_version
+from liftcalc.core.version import engine_version, digest
+from .contracts import API_VERSION, PROJECT_VERSION, calculation_input, migrate_case
 from liftcalc.data.repo import Repo
 from liftcalc.drawing.dxf import to_dxf
 from liftcalc.drawing.figures import elevation_figure
@@ -36,9 +37,13 @@ class LiftApi:
         self._transfer_sheets = {}
         self._transfer_report = None
         self._names: dict[str, str] = {}
+        self._provenance = {}
 
     def get_version(self):
-        return {"engine": engine_version(), "data": self._repo.meta().get("data_version", "")}
+        return {"engine": engine_version(), "data": self._repo.meta().get("data_version", ""),
+                "api": API_VERSION, "project": PROJECT_VERSION}
+
+    migrate_case = staticmethod(migrate_case)
 
     def get_models(self):
         return self.models()
@@ -46,6 +51,7 @@ class LiftApi:
     @staticmethod
     def validate_case(case):
         """Validate schema and static feasibility before invoking the route planner."""
+        case = calculation_input(case)
         if case.get("kind") == "rail.transfer":
             from liftcalc.crane.transfer import Transfer
             t = Transfer.model_validate(case["transfer"])
@@ -81,6 +87,16 @@ class LiftApi:
         return self._repo.workbench_models()
 
     def calculate(self, case):
+        with self._lock:
+            result = self._calculate(case)
+            versions = self.get_version()
+            key = result.get("report_id") or result["id"]
+            self._provenance[key] = [("计算内核", "LiftCalc " + versions["engine"]),
+                                     ("数据版本", versions["data"]), ("输入指纹", digest(calculation_input(case))[:16])]
+            return {**result, "versions": versions, "input_digest": digest(calculation_input(case))}
+
+    def _calculate(self, case):
+        case = calculation_input(case)
         if case.get("kind") == "rail.transfer":
             from liftcalc.crane.transfer import (
                 DUAL_LIMIT, RouteTooLong, Transfer, TransferSearchError, chart_rows, plan_transfer,
@@ -156,6 +172,11 @@ class LiftApi:
         return base64.b64encode(data).decode("ascii")
 
     def _get_report(self, token):
+        from dataclasses import replace
+        report = self._original_report(token)
+        return replace(report, information=[*report.information, *self._provenance.get(token, [])])
+
+    def _original_report(self, token):
         with self._lock:
             if self._transfer_report and self._transfer_report[0] == token:
                 return self._transfer_report[1]

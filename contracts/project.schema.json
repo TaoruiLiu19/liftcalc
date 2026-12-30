@@ -1,0 +1,1301 @@
+{
+  "$defs": {
+    "BalanceBeam": {
+      "additionalProperties": false,
+      "description": "两上四下平衡梁。梁框与吊物轴线平行，坐标统一以吊物形心为原点。",
+      "properties": {
+        "points": {
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Points",
+          "type": "array"
+        },
+        "lower_rigging": {
+          "default": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "title": "Lower Rigging",
+          "type": "array"
+        },
+        "rise": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Rise",
+          "type": "number"
+        },
+        "envelope_radius_mm": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Envelope Radius Mm"
+        },
+        "length": {
+          "exclusiveMinimum": 0,
+          "title": "Length",
+          "type": "number"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "mass": {
+          "exclusiveMinimum": 0,
+          "title": "Mass",
+          "type": "number"
+        },
+        "center": {
+          "default": [
+            0,
+            0
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Center",
+          "type": "array"
+        },
+        "cg": {
+          "default": [
+            0,
+            0
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Cg",
+          "type": "array"
+        },
+        "rating": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rating"
+        }
+      },
+      "required": [
+        "points",
+        "length",
+        "width",
+        "mass"
+      ],
+      "title": "BalanceBeam",
+      "type": "object"
+    },
+    "CaseMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "default": "",
+          "title": "Project",
+          "type": "string"
+        },
+        "part": {
+          "default": "",
+          "title": "Part",
+          "type": "string"
+        },
+        "author": {
+          "default": "",
+          "title": "Author",
+          "type": "string"
+        },
+        "date": {
+          "default": "",
+          "title": "Date",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "title": "CaseMeta",
+      "type": "object"
+    },
+    "Crane": {
+      "additionalProperties": false,
+      "properties": {
+        "brand": {
+          "title": "Brand",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "config": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Config"
+        },
+        "boom": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Boom"
+        },
+        "center": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Center",
+          "type": "array"
+        },
+        "boom_buffer": {
+          "exclusiveMinimum": 0,
+          "title": "Boom Buffer",
+          "type": "number"
+        },
+        "footprint_length": {
+          "exclusiveMinimum": 0,
+          "title": "Footprint Length",
+          "type": "number"
+        },
+        "footprint_width": {
+          "exclusiveMinimum": 0,
+          "title": "Footprint Width",
+          "type": "number"
+        },
+        "heading": {
+          "default": 0,
+          "title": "Heading",
+          "type": "number"
+        },
+        "hook": {
+          "exclusiveMinimum": 0,
+          "title": "Hook",
+          "type": "number"
+        },
+        "hook_rating": {
+          "exclusiveMinimum": 0,
+          "title": "Hook Rating",
+          "type": "number"
+        },
+        "rigging": {
+          "minimum": 0,
+          "title": "Rigging",
+          "type": "number"
+        },
+        "sling_height": {
+          "default": 2.0,
+          "exclusiveMinimum": 0,
+          "title": "Sling Height",
+          "type": "number"
+        },
+        "verified_height": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verified Height"
+        },
+        "radius_limit": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Radius Limit"
+        }
+      },
+      "required": [
+        "brand",
+        "model",
+        "center",
+        "boom_buffer",
+        "footprint_length",
+        "footprint_width",
+        "hook",
+        "hook_rating",
+        "rigging"
+      ],
+      "title": "Crane",
+      "type": "object"
+    },
+    "CraneRef": {
+      "additionalProperties": false,
+      "properties": {
+        "brand": {
+          "default": "徐工",
+          "title": "Brand",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "title": "CraneRef",
+      "type": "object"
+    },
+    "CrossBeam": {
+      "additionalProperties": false,
+      "description": "沿第一销孔至第二销孔为正向，梁中心与两孔中点重合。",
+      "properties": {
+        "pins": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Pins",
+          "type": "array"
+        },
+        "length": {
+          "exclusiveMinimum": 0,
+          "title": "Length",
+          "type": "number"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "mass": {
+          "exclusiveMinimum": 0,
+          "title": "Mass",
+          "type": "number"
+        },
+        "rating": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rating"
+        },
+        "upper_offset": {
+          "default": 0,
+          "title": "Upper Offset",
+          "type": "number"
+        },
+        "cg_offset": {
+          "default": 0,
+          "title": "Cg Offset",
+          "type": "number"
+        },
+        "upper_span": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Upper Span",
+          "type": "number"
+        },
+        "included_deg": {
+          "default": 60,
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "title": "Included Deg",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pins",
+        "length",
+        "width",
+        "mass"
+      ],
+      "title": "CrossBeam",
+      "type": "object"
+    },
+    "DualLiftModel": {
+      "additionalProperties": false,
+      "description": "双机抬吊的两台吊点位置（吊物局部坐标，m），默认取两端吊点。",
+      "properties": {
+        "left_point_x_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Left Point X M"
+        },
+        "right_point_x_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Right Point X M"
+        }
+      },
+      "title": "DualLiftModel",
+      "type": "object"
+    },
+    "Editor": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "home",
+            "single",
+            "dual"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "meta": {
+          "$ref": "#/$defs/CaseMeta"
+        },
+        "single": {
+          "additionalProperties": true,
+          "title": "Single",
+          "type": "object"
+        },
+        "dual": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dual"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "Editor",
+      "type": "object"
+    },
+    "IndependentBeams": {
+      "additionalProperties": false,
+      "properties": {
+        "points": {
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Points",
+          "type": "array"
+        },
+        "lower_rigging": {
+          "default": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "title": "Lower Rigging",
+          "type": "array"
+        },
+        "rise": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Rise",
+          "type": "number"
+        },
+        "envelope_radius_mm": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Envelope Radius Mm"
+        },
+        "bars": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/CrossBeam"
+            },
+            {
+              "$ref": "#/$defs/CrossBeam"
+            }
+          ],
+          "title": "Bars",
+          "type": "array"
+        }
+      },
+      "required": [
+        "points",
+        "bars"
+      ],
+      "title": "IndependentBeams",
+      "type": "object"
+    },
+    "LoadCgModel": {
+      "additionalProperties": false,
+      "description": "重心相对吊物形心的偏移（m）；x 沿长度指向远离吊车，y 沿宽度，z 向上。",
+      "properties": {
+        "x": {
+          "default": 0.0,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0.0,
+          "title": "Y",
+          "type": "number"
+        },
+        "z": {
+          "default": 0.0,
+          "title": "Z",
+          "type": "number"
+        }
+      },
+      "title": "LoadCgModel",
+      "type": "object"
+    },
+    "LoadModel": {
+      "additionalProperties": false,
+      "description": "吊物真实尺寸与吊点/吊索参数（m）。",
+      "properties": {
+        "length_m": {
+          "default": 3.2,
+          "exclusiveMinimum": 0,
+          "title": "Length M",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 3.2,
+          "exclusiveMinimum": 0,
+          "title": "Width M",
+          "type": "number"
+        },
+        "height_m": {
+          "default": 3.8,
+          "exclusiveMinimum": 0,
+          "title": "Height M",
+          "type": "number"
+        },
+        "cg": {
+          "$ref": "#/$defs/LoadCgModel"
+        },
+        "lug_inset_m": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Lug Inset M",
+          "type": "number"
+        },
+        "sling_height_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sling Height M"
+        },
+        "spreader": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpreaderModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "LoadModel",
+      "type": "object"
+    },
+    "RailInput": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rail.transfer",
+          "title": "Kind",
+          "type": "string"
+        },
+        "transfer": {
+          "$ref": "#/$defs/Transfer"
+        },
+        "meta": {
+          "$ref": "#/$defs/CaseMeta"
+        }
+      },
+      "required": [
+        "kind",
+        "transfer"
+      ],
+      "title": "RailInput",
+      "type": "object"
+    },
+    "SingleInput": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "crane.capability",
+          "title": "Kind",
+          "type": "string"
+        },
+        "units": {
+          "$ref": "#/$defs/Units"
+        },
+        "meta": {
+          "$ref": "#/$defs/CaseMeta"
+        },
+        "target_radius": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Radius"
+        },
+        "rear_offset_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": [
+                "auto",
+                ""
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "auto",
+          "title": "Rear Offset M"
+        },
+        "config": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Config"
+        },
+        "mode": {
+          "const": "single",
+          "default": "single",
+          "title": "Mode",
+          "type": "string"
+        },
+        "payload": {
+          "title": "Payload",
+          "type": "number"
+        },
+        "hook_mass": {
+          "default": 0.0,
+          "title": "Hook Mass",
+          "type": "number"
+        },
+        "rigging": {
+          "default": 0.0,
+          "title": "Rigging",
+          "type": "number"
+        },
+        "dynamic_factor": {
+          "default": 1.1,
+          "title": "Dynamic Factor",
+          "type": "number"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limit"
+        },
+        "crane": {
+          "$ref": "#/$defs/CraneRef"
+        },
+        "second": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CraneRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_share": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Left Share"
+        },
+        "asynchronism": {
+          "default": 1.0,
+          "title": "Asynchronism",
+          "type": "number"
+        },
+        "required_lift_height": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Required Lift Height"
+        },
+        "load": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoadModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DualLiftModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "load_width_m": {
+          "default": 3.2,
+          "exclusiveMinimum": 0,
+          "title": "Load Width M",
+          "type": "number"
+        },
+        "load_height_m": {
+          "default": 3.8,
+          "exclusiveMinimum": 0,
+          "title": "Load Height M",
+          "type": "number"
+        },
+        "clearance_m": {
+          "default": 1.0,
+          "minimum": 0,
+          "title": "Clearance M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "payload",
+        "crane"
+      ],
+      "title": "SingleInput",
+      "type": "object"
+    },
+    "SpreaderModel": {
+      "additionalProperties": false,
+      "properties": {
+        "mass_t": {
+          "exclusiveMinimum": 0,
+          "title": "Mass T",
+          "type": "number"
+        },
+        "rise_m": {
+          "exclusiveMinimum": 0,
+          "title": "Rise M",
+          "type": "number"
+        },
+        "envelope_radius_mm": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Envelope Radius Mm"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/SpreaderPoint"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "mass_t",
+        "rise_m",
+        "points"
+      ],
+      "title": "SpreaderModel",
+      "type": "object"
+    },
+    "SpreaderPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "z": {
+          "title": "Z",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "title": "SpreaderPoint",
+      "type": "object"
+    },
+    "Transfer": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_route": {
+          "default": false,
+          "title": "Auto Route",
+          "type": "boolean"
+        },
+        "auto_stations": {
+          "default": false,
+          "title": "Auto Stations",
+          "type": "boolean"
+        },
+        "length": {
+          "exclusiveMinimum": 0,
+          "title": "Length",
+          "type": "number"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "mass": {
+          "exclusiveMinimum": 0,
+          "title": "Mass",
+          "type": "number"
+        },
+        "cg": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Cg",
+          "type": "array"
+        },
+        "lugs": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lugs"
+        },
+        "beam": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BalanceBeam"
+            },
+            {
+              "$ref": "#/$defs/IndependentBeams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Beam"
+        },
+        "cranes": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/Crane"
+            },
+            {
+              "$ref": "#/$defs/Crane"
+            }
+          ],
+          "title": "Cranes",
+          "type": "array"
+        },
+        "start": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Start",
+          "type": "array"
+        },
+        "end": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "End",
+          "type": "array"
+        },
+        "waypoints": {
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 30,
+          "title": "Waypoints",
+          "type": "array"
+        },
+        "gauge": {
+          "default": 1.435,
+          "exclusiveMinimum": 0,
+          "title": "Gauge",
+          "type": "number"
+        },
+        "bottom": {
+          "default": 1.0,
+          "minimum": 0,
+          "title": "Bottom",
+          "type": "number"
+        },
+        "plan_clearance": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Plan Clearance",
+          "type": "number"
+        },
+        "factor": {
+          "minimum": 1,
+          "title": "Factor",
+          "type": "number"
+        },
+        "obstacles": {
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 100,
+          "title": "Obstacles",
+          "type": "array"
+        }
+      },
+      "required": [
+        "length",
+        "width",
+        "height",
+        "mass",
+        "cg",
+        "cranes",
+        "start",
+        "end",
+        "factor"
+      ],
+      "title": "Transfer",
+      "type": "object"
+    },
+    "Units": {
+      "additionalProperties": false,
+      "properties": {
+        "length": {
+          "default": "mm",
+          "enum": [
+            "mm",
+            "cm",
+            "m"
+          ],
+          "title": "Length",
+          "type": "string"
+        },
+        "force": {
+          "default": "kN",
+          "enum": [
+            "N",
+            "kN",
+            "t"
+          ],
+          "title": "Force",
+          "type": "string"
+        },
+        "stress": {
+          "default": "MPa",
+          "enum": [
+            "MPa",
+            "Pa"
+          ],
+          "title": "Stress",
+          "type": "string"
+        },
+        "mass": {
+          "default": "kg",
+          "enum": [
+            "kg",
+            "t"
+          ],
+          "title": "Mass",
+          "type": "string"
+        },
+        "angle": {
+          "default": "deg",
+          "enum": [
+            "deg",
+            "rad"
+          ],
+          "title": "Angle",
+          "type": "string"
+        }
+      },
+      "title": "Units",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "liftcalc-project",
+      "default": "liftcalc-project",
+      "title": "Format",
+      "type": "string"
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "editor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Editor"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "case": {
+      "anyOf": [
+        {
+          "discriminator": {
+            "mapping": {
+              "crane.capability": "#/$defs/SingleInput",
+              "rail.transfer": "#/$defs/RailInput"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RailInput"
+            },
+            {
+              "$ref": "#/$defs/SingleInput"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Case"
+    },
+    "sources": {
+      "additionalProperties": true,
+      "title": "Sources",
+      "type": "object"
+    },
+    "fromSample": {
+      "default": false,
+      "title": "Fromsample",
+      "type": "boolean"
+    }
+  },
+  "title": "Project",
+  "type": "object"
+}

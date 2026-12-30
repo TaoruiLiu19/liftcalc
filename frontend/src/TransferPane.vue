@@ -36,7 +36,9 @@ if(hostBridge.api.blank){
 }
 if(initial){
   if(!initial.mode)form.mode='direct'
-  Object.assign(form,initial)
+  const {beam,...values}=initial
+  Object.assign(form,values)
+  if(beam) Object.assign(form.beam,beam)
 }
 defineExpose({data:()=>form,calculate})
 onActivated(()=>emit('update'))
@@ -46,7 +48,7 @@ const result = ref<TransferOutcome>()
 const planned = computed(() => result.value?.status === 'planned' ? result.value : undefined)
 const useBeam = computed(()=>form.mode!=='direct')
 const independent = computed(()=>form.mode==='independent')
-const pairings = [[1,2,3,4],[1,3,2,4],[1,4,2,3],[2,3,1,4],[2,4,1,3],[3,4,1,2]]
+import {pairings} from './project'
 const bars = computed(()=>form.bars.map((bar,i)=>({
   ...bar,upper_span:bar.twin?bar.upper_span:0, pins:pairings[form.pairing].slice(i*2,i*2+2),rating:bar.rating || null
 })))
@@ -278,6 +280,7 @@ async function calculate() {
   const id=revision
   busy.value=true; error.value=''
   try {
+    if(split.value.error)throw Error(split.value.error)
     const cranes=form.cranes.map(({modelKey,config,center,heading,sling_height,...c})=>{
       const m=modelChoices.value.find(group => group.key === modelKey)
       if (!m) throw new Error('请选择两台起重机的机型。')

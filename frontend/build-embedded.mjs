@@ -16,4 +16,4 @@ const js=files.find(f=>f.type==='chunk').code
 const css=files.find(f=>f.fileName.endsWith('.css')).source
 await mkdir(output,{recursive:true})
 await writeFile(new URL('hoist-panel.js',output),
-  '(()=>{const css='+JSON.stringify(css)+';\n'+js+'\nwindow.mountHoist=(el,api)=>LiftCalcPanel.mount(el,api,css);})();\n')
+  '(()=>{const css='+JSON.stringify(css)+';\n'+js+'\nwindow.LiftcalcProject={open:LiftCalcPanel.openProject,save:LiftCalcPanel.saveProject};window.mountHoist=(el,api)=>LiftCalcPanel.mount(el,api,css);})();\n')
