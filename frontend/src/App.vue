@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { useHost } from "./host"
+const hostBridge = useHost()
 import {
   computed,
-  defineAsyncComponent,
+  nextTick,
   onMounted,
   reactive,
   ref,
@@ -9,7 +11,10 @@ import {
 } from 'vue'
 import TransferPane from './TransferPane.vue'
 import ModeHome from './ModeHome.vue'
-const mode = ref<'home' | 'single' | 'dual'>('home')
+const {api}=hostBridge
+const seed=api.initial ?? {}
+const dual=ref<InstanceType<typeof TransferPane>>()
+const mode = ref<'home' | 'single' | 'dual'>(seed.mode ?? 'home')
 import RiggingHeight from './RiggingHeight.vue'
 import { riggingRise, type RiggingMeasurement } from './riggingHeight'
 import Load3D from './Load3D.vue'
@@ -17,10 +22,10 @@ import SheetViewer from './SheetViewer.vue'
 import ReportPreview from './ReportPreview.vue'
 import { craneModelKey, groupCraneModels, rearLabel } from './craneModels'
 import type { CaseAttribution, Snapshot, Model } from './types'
-const CadPane = defineAsyncComponent(() => import('./CadPane.vue'))
+const CadPane=hostBridge.cadPane
 const theme = ref('light')
-const attribution = reactive<CaseAttribution>({ project: '', author: '' })
-watch(theme, value => { document.documentElement.dataset.theme = value }, { immediate: true })
+const attribution = reactive<CaseAttribution>({ project: '', author: '', ...seed.meta })
+watch(theme, value => { hostBridge.theme(value) }, { immediate: true })
 const sheetViewer = ref<InstanceType<typeof SheetViewer>>()
 const models = ref<Model[]>([]),
   snapshot = ref<Snapshot | null>(null),
@@ -57,6 +62,19 @@ const form = reactive({
   cgY: '0',
   cgZ: '0',
 })
+if(api.blank) Object.assign(form,{
+  modelKey:'',radius:'',payload:'',rigging:'',limit:'',factor:'',length:'',depth:'',
+  loadHeight:'',clearance:'',lugInset:'',cgX:'',cgY:'',cgZ:'',beamRise:'',
+})
+Object.assign(form,seed.single)
+let remembered=seed.dual
+function state(){
+  remembered=dual.value?.data() ?? remembered
+  return JSON.parse(JSON.stringify({mode:mode.value,meta:attribution,single:form,dual:remembered}))
+}
+function changed(){api.changed?.(state())}
+watch([mode,form,attribution],changed,{deep:true})
+watch(mode,()=>{revision++;snapshot.value=null;notice.value='';usedCad.value=false})
 const choices = computed(() => groupCraneModels(models.value))
 const selectedModel = computed(() => choices.value.find(group => group.key === form.modelKey))
 const configs = computed(() => selectedModel.value?.configs.map(config => config.row) ?? [])
@@ -68,6 +86,7 @@ const maxRated = computed(() => {
 const cap = computed(() => snapshot.value?.cap)
 const load = computed(() => snapshot.value?.load)
 const activeModel = computed(() => configs.value[0])
+let restoring=!!seed.single?.modelKey
 const defaultRear = computed(() => {
   const values = new Set(configs.value.filter(row => !form.config || row.config === form.config)
     .map(row => row.rear_offset_m))
@@ -75,7 +94,7 @@ const defaultRear = computed(() => {
 })
 // 同一底盘切换主臂长度时保留手填值，也保留用户主动清空的状态。
 watch([activeModel, defaultRear], () => {
-  form.rearOffset = defaultRear.value ?? ''
+  if(!restoring) form.rearOffset = defaultRear.value ?? ''
 })
 const hookOptions = computed(() => activeModel.value?.main_hooks ?? [])
 const legacyHook = computed(() => activeModel.value?.hook_main_t)
@@ -190,6 +209,7 @@ watch(
 watch(
   activeModel,
   () => {
+    if(restoring)return
     form.config = ''
     form.hook = ''
     const preset = hookOptions.value.find((hook) => hook.is_default)
@@ -227,7 +247,7 @@ async function calculate() {
       notice.value = customHook.value ? '请按实车铭牌填写吊钩组质量（t）。' : '请选择实车主钩。'
       return
     }
-    const data = await window.pywebview!.api.calculate({
+    const data = await hostBridge.api.calculate({
       kind: 'crane.capability',
       mode: 'single',
       meta: { ...attribution },
@@ -269,22 +289,25 @@ async function calculate() {
 }
 async function init() {
   try {
-    models.value = await window.pywebview!.api.models()
-    if (!selectedModel.value && choices.value.length) form.modelKey = choices.value[0].key
+    models.value = await hostBridge.api.models()
+    if (!form.modelKey && !api.blank && choices.value.length) form.modelKey = choices.value[0].key
+    await nextTick()
+    restoring=false
+    api.ready?.({state,home(){mode.value='home'},async calculate(){
+      if(mode.value==='dual') await dual.value?.calculate()
+      else if(mode.value==='single'){step.value=2;await calculate()}
+    }})
   } catch (e) {
     noticeError.value = true
     notice.value = String(e)
   }
 }
-onMounted(() => {
-  if (window.pywebview?.api) void init()
-  else window.addEventListener('pywebviewready', init, { once: true })
-})
+onMounted(init)
 async function save(fmt: string) {
   if (!snapshot.value) return
   try {
     noticeError.value = false
-    if (await window.pywebview!.api.export(snapshot.value.id, fmt))
+    if (await hostBridge.api.export(snapshot.value.id, fmt))
       notice.value = '已导出 ' + fmt.toUpperCase()
   } catch (e) {
     noticeError.value = true
@@ -293,15 +316,15 @@ async function save(fmt: string) {
 }
 </script>
 <template>
-  <header>
-    <b>Liftcalc</b><span class="divider"></span><span>吊装复核工作台</span
+  <header v-if="api.header!==false">
+    <b>{{api.brand||'Liftcalc'}}</b><span class="divider"></span><span>吊装复核工作台</span
     >
     <div class="header-tools"><button v-if="mode!=='home'" @click="mode='home'">← 返回首页</button></div>
     <select class="theme-select" aria-label="界面主题" v-model="theme"><option value="light">浅色</option><option value="dark">深色</option></select>
   </header>
   <ModeHome v-if="mode==='home'" v-model:project="attribution.project" v-model:designer="attribution.author"
             @choose="mode=$event" />
-  <KeepAlive><TransferPane v-if="mode === 'dual'" :models="models" :attribution="attribution" /></KeepAlive>
+  <KeepAlive><TransferPane ref="dual" @update="changed" v-if="mode === 'dual'" :models="models" :attribution="attribution" /></KeepAlive>
   <main v-show="mode === 'single'">
     <div class="workspace">
       <div class="inspector">

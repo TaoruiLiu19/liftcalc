@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useHost } from "./host"
+const hostBridge = useHost()
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 const props = defineProps<{ reportId: string }>()
@@ -23,7 +25,7 @@ async function open() {
   loading.value = true
   previewError.value = ''
   try {
-    const html = await window.pywebview!.api.report(reportId)
+    const html = await hostBridge.api.report(reportId)
     if (reportId === props.reportId && dialog.value)
       url.value = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
   } catch (error) {
@@ -37,7 +39,7 @@ async function save(format: 'html' | 'docx') {
   saving.value = true
   saveError.value = ''
   try {
-    await window.pywebview!.api.export(props.reportId, format)
+    await hostBridge.api.export(props.reportId, format)
   } catch (error) {
     saveError.value = String(error)
   } finally {

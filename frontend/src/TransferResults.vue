@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useHost } from "./host"
+const hostBridge = useHost()
 import { computed, nextTick, onMounted, ref } from 'vue'
 import SheetViewer from './SheetViewer.vue'
 import ReportPreview from './ReportPreview.vue'
@@ -104,7 +106,7 @@ async function openSheet(svg: string) {
 }
 async function save(id: string) {
   exportError.value = ''
-  try { await window.pywebview!.api.export(id, 'dxf') }
+  try { await hostBridge.api.export(id, 'dxf') }
   catch (e) { exportError.value = String(e) }
 }
 </script>

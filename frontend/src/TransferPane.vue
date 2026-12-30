@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useHost } from "./host"
+const hostBridge = useHost()
+import { onActivated, onDeactivated, computed, nextTick, reactive, ref, watch } from 'vue'
 import { groupCraneModels, rearLabel } from './craneModels'
 import type { CaseAttribution, Model, TransferOutcome, TransferScene } from './types'
 
@@ -22,6 +24,23 @@ const form = reactive({
     radius_limit: null as number|null})),
   obstacles: [] as number[][],
 })
+const emit=defineEmits(['update'])
+const initial=hostBridge.api.initial?.dual
+if(hostBridge.api.blank){
+  Object.assign(form,{length:null,width:null,height:null,mass:null,cg:[null,null,null],
+    lugs:[[null,null],[null,null]],start:[null,null,null],end:[null,null,null],plan_clearance:null,gauge:null,factor:null})
+  for(const c of form.cranes)Object.assign(c,{center:[null,null],heading:null,footprint_length:null,
+    footprint_width:null,boom_buffer:null,rigging:null})
+  Object.assign(form.beam,{points:Array.from({length:4},()=>[null,null,null]),length:null,width:null})
+  for(const b of form.bars)Object.assign(b,{length:null,width:null})
+}
+if(initial){
+  if(!initial.mode)form.mode='direct'
+  Object.assign(form,initial)
+}
+defineExpose({data:()=>form,calculate})
+onActivated(()=>emit('update'))
+onDeactivated(()=>{revision++;result.value=undefined;if(step.value===4)goto(3)})
 const pick = ref(0), busy = ref(false), error = ref('')
 const result = ref<TransferOutcome>()
 const planned = computed(() => result.value?.status === 'planned' ? result.value : undefined)
@@ -98,7 +117,7 @@ function advance(target = step.value + 1) {
   if (target === 4 && !result.value) { void calculate(); return }
   goto(target)
 }
-watch(form, () => { revision++; reached.value = Math.min(reached.value, step.value); result.value = undefined; error.value = '' }, {flush:'sync'})
+watch(form, () => { revision++; reached.value = Math.min(reached.value, step.value); result.value = undefined; error.value = '';emit('update') }, {flush:'sync'})
 watch(() => [props.attribution.project, props.attribution.author], () => {
   revision++
   result.value = undefined
@@ -119,7 +138,7 @@ function selectModel(i:number, key:string) {
 watch(modelChoices, groups=>{
   const initial = groups.find(m=>m.brand==='徐工' && m.model==='QY70K-1') ?? groups[0]
   if (initial) form.cranes.forEach((c,i) => {
-    if (!groups.some(group => group.key === c.modelKey)) selectModel(i,initial.key)
+    if (!hostBridge.api.blank && !c.modelKey) selectModel(i,initial.key)
   })
 },{immediate:true})
 function beamSplit() {
@@ -270,7 +289,7 @@ async function calculate() {
     const common={points,lower_rigging,rise,envelope_radius_mm:envelope_radius_mm || null}
     const rig=independent.value?{beam:{...common,bars:bars.value.map(({twin,included_deg,...b})=>twin?{...b,included_deg}:b)}}:
       useBeam.value?{lugs:upperPoints.value,beam:{...beam,...common,rating:beam.rating || null}}:{lugs}
-    const data=await window.pywebview!.api.calculate({kind:'rail.transfer', meta: {...props.attribution},
+    const data=await hostBridge.api.calculate({kind:'rail.transfer', meta: {...props.attribution},
       transfer:{...inputs,...rig,
         ...(typeof bottom==='number'?{bottom}:{}),cranes}})
     if(id===revision){result.value=data;goto(4)}
