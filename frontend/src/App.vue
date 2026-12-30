@@ -15,7 +15,7 @@ import { riggingRise, type RiggingMeasurement } from './riggingHeight'
 import Load3D from './Load3D.vue'
 import SheetViewer from './SheetViewer.vue'
 import ReportPreview from './ReportPreview.vue'
-import { craneModelKey, groupCraneModels } from './craneModels'
+import { craneModelKey, groupCraneModels, rearLabel } from './craneModels'
 import type { CaseAttribution, Snapshot, Model } from './types'
 const CadPane = defineAsyncComponent(() => import('./CadPane.vue'))
 const theme = ref('light')
@@ -33,6 +33,7 @@ const models = ref<Model[]>([]),
 const form = reactive({
   modelKey: craneModelKey({brand:'徐工',model:'QY70K-1'}),
   config: '',
+  rearOffset: '' as number | '',
   radiusMode: '最大工作幅度',
   radius: '10',
   payload: '10',
@@ -47,6 +48,11 @@ const form = reactive({
   clearance: '1',
   sling: {datum:'top',value:null} as RiggingMeasurement,
   lugInset: '0',
+  useBeam: false,
+  beamMass: '',
+  envelopeRadius: '',
+  beamRise: '0.8',
+  pins: [] as {x:number; y:number; z:number}[],
   cgX: '0',
   cgY: '0',
   cgZ: '0',
@@ -62,6 +68,15 @@ const maxRated = computed(() => {
 const cap = computed(() => snapshot.value?.cap)
 const load = computed(() => snapshot.value?.load)
 const activeModel = computed(() => configs.value[0])
+const defaultRear = computed(() => {
+  const values = new Set(configs.value.filter(row => !form.config || row.config === form.config)
+    .map(row => row.rear_offset_m))
+  return values.size === 1 ? [...values][0] : null
+})
+// 同一底盘切换主臂长度时保留手填值，也保留用户主动清空的状态。
+watch([activeModel, defaultRear], () => {
+  form.rearOffset = defaultRear.value ?? ''
+})
 const hookOptions = computed(() => activeModel.value?.main_hooks ?? [])
 const legacyHook = computed(() => activeModel.value?.hook_main_t)
 const customHook = computed(() => !hookOptions.value.length || form.hookChoice === 'manual')
@@ -80,23 +95,81 @@ const cgInside = computed(
     Math.abs(cg.value.z) <= halfHeight.value + 1e-9,
 )
 const rise = computed(() => riggingRise(form.sling,+form.loadHeight))
+function presetPins(face: 'x' | 'y' | 'top') {
+  const a = halfLength.value, b = halfDepth.value
+  const x = face === 'x' ? a + .15 : a * .8
+  const y = face === 'y' ? b + .15 : b * .8
+  form.pins = [[1,1], [-1,1], [1,-1], [-1,-1]].map(([sx,sy]) => ({
+    x: +(x*sx).toFixed(6), y: +(y*sy).toFixed(6), z: face === 'top' ? halfHeight.value : 0,
+  }))
+}
+watch(() => form.useBeam, enabled => {
+  if (enabled && !form.pins.length) presetPins('y')
+}, {flush:'sync'})
+const beamRise = computed(() => form.useBeam ? +form.beamRise : 0)
+const sideOffset = computed(() => Math.min(...form.pins.filter(p=>p.z<halfHeight.value)
+  .map(p=>1000*Math.max(Math.abs(p.x)-halfLength.value,Math.abs(p.y)-halfDepth.value))))
+const upperPoints = computed(() => form.useBeam ? form.pins :
+  [1,-1].flatMap(sx => [1,-1].map(sy => ({
+    x:sx*(halfLength.value - +form.lugInset), y:sy*(halfDepth.value - +form.lugInset)
+  }))))
+const pinIssue = computed(() => {
+  if (!form.useBeam) return ''
+  if (!(beamRise.value > 0)) return '顶面至吊梁吊点高度须大于零。'
+  if (Number.isFinite(sideOffset.value) && form.envelopeRadius!=='' && !(+form.envelopeRadius>0))
+    return '下索及附件包络半径须大于零。'
+  for (const [i,p] of form.pins.entries()) {
+    const dx = Math.abs(p.x)-halfLength.value, dy = Math.abs(p.y)-halfDepth.value
+    if (![p.x,p.y,p.z].every(Number.isFinite) || Math.abs(p.z)>halfHeight.value)
+      return `请核对 P${i+1} 的坐标和高度范围。`
+    if (dx>0 && dy>0) return `P${i+1} 须对应一个侧面或顶面。`
+    if (p.z<halfHeight.value && Math.max(dx,dy)<=0)
+      return `P${i+1} 下索会穿过或贴靠吊物，请将销孔外伸至侧面轮廓外。`
+    if (p.z<halfHeight.value && form.envelopeRadius!=='' && Math.max(dx,dy)*1000<=+form.envelopeRadius+1e-9)
+      return `P${i+1} 下索及附件包络触及吊物，请增大销孔外伸量。`
+    if (form.pins.slice(0,i).some(q => Math.hypot(q.x-p.x,q.y-p.y)<1e-6))
+      return `P${i+1} 与其他吊点水平投影重合。`
+  }
+  const angles = form.pins.filter(p=>p.x!==cg.value.x || p.y!==cg.value.y)
+    .map(p=>Math.atan2(p.y-cg.value.y,p.x-cg.value.x)).sort((a,b)=>a-b)
+  if (angles.some((a,i)=>(angles[i+1] ?? angles[0]+2*Math.PI)-a >= Math.PI-1e-10))
+    return '重心投影须在四个吊点围成的区域内部。'
+  return ''
+})
 const geometryIssue = computed(() => {
   if (!geometryReady.value) return '请填写吊物长、宽、高和质量，数值均须大于零。'
   if (!cgInside.value) return '重心超出吊物轮廓，请检查坐标。'
+  if (form.clearance === '' || +form.clearance < 0) return '请填写非负的吊物底面离地高度。'
+  if (form.useBeam) return pinIssue.value
   const inset = +form.lugInset
   if (inset < 0 || inset >= Math.min(halfLength.value, halfDepth.value))
     return '吊点内缩须小于长、宽中较小尺寸的一半，且不能为负。'
   if (Math.abs(cg.value.x) >= halfLength.value - inset || Math.abs(cg.value.y) >= halfDepth.value - inset)
     return '重心水平投影须在四个吊点围成的区域内，请检查重心和吊点内缩。'
-  if (form.clearance === '' || +form.clearance < 0) return '请填写非负的吊物底面离地高度。'
   return ''
 })
 const slingMissing = computed(() => form.sling.datum !== 'estimate' && (rise.value ?? 0) <= 0)
-const inputIssue = computed(() => geometryIssue.value || (slingMissing.value ? '请填写吊钩与吊物的竖向距离或选择按吊点几何估算。' : ''))
+const inputIssue = computed(() => geometryIssue.value ||
+  (form.useBeam && !(+form.beamMass>0) ? '请填写吊梁质量。' :
+  slingMissing.value ? '请填写吊钩与吊物的竖向距离或选择按吊点几何估算。' :
+  rise.value!==null && rise.value<=beamRise.value ? '吊钩中心须高于吊梁吊点平面。' : ''))
 const previewSlingHeight = computed(() => form.sling.datum === 'estimate'
-  ? Math.hypot(halfLength.value - +form.lugInset - Math.abs(cg.value.x),
-               halfDepth.value - +form.lugInset - Math.abs(cg.value.y)) * Math.sqrt(3)
+  ? beamRise.value + Math.max(...upperPoints.value.map(p=>Math.hypot(p.x-cg.value.x,p.y-cg.value.y))) * Math.sqrt(3)
   : Math.max(0,rise.value ?? 0))
+const spread = computed(() => {
+  const h = previewSlingHeight.value - beamRise.value
+  if (geometryIssue.value || h<=0) return null
+  const vectors = upperPoints.value.map(p=>{
+    const x = p.x-cg.value.x, y = p.y-cg.value.y, length = Math.hypot(x,y,h)
+    return [x/length,y/length,h/length]
+  })
+  let max = 0
+  vectors.forEach((v,i)=>vectors.slice(i+1).forEach(w=>{
+    const chord = Math.hypot(...v.map((n,j)=>n-w[j]))
+    max = Math.max(max, 360*Math.asin(Math.min(1,chord/2))/Math.PI)
+  }))
+  return max
+})
 const showResult = computed(() => step.value === 2 && snapshot.value !== null)
 const cgFromCentroid = computed(() => Math.hypot(cg.value.x, cg.value.y))
 let revision = 0
@@ -160,6 +233,7 @@ async function calculate() {
       meta: { ...attribution },
       crane: { model: model.model, brand: model.brand },
       config: form.config || null,
+      rear_offset_m: form.rearOffset === '' ? null : form.rearOffset,
       payload: +form.payload,
       ...(mass === '' ? {} : { hook_mass: Number(mass) }),
       rigging: +form.rigging,
@@ -171,7 +245,10 @@ async function calculate() {
         length_m: +form.length,
         width_m: +form.depth,
         height_m: +form.loadHeight,
-        lug_inset_m: +form.lugInset || 0,
+        lug_inset_m: form.useBeam ? 0 : +form.lugInset || 0,
+        ...(form.useBeam ? {spreader:{mass_t:+form.beamMass, rise_m:beamRise.value,
+          envelope_radius_mm:!Number.isFinite(sideOffset.value) || form.envelopeRadius==='' ? null : +form.envelopeRadius,
+          points:form.pins.map(p=>({...p}))}} : {}),
         sling_height_m: rise.value,
         cg: cg.value,
       },
@@ -258,11 +335,46 @@ async function save(fmt: string) {
               {{ cgInside ? '水平偏移改变吊钩位置；竖向偏移改变重心标记高度。' : '重心超出吊物轮廓，请检查坐标。' }}
             </p>
           </fieldset>
+          <label>吊挂方式<select v-model="form.useBeam">
+            <option :value="false">顶面四点直吊</option>
+            <option :value="true">吊梁 · 四根垂直下索</option>
+          </select></label>
+          <fieldset v-if="form.useBeam" class="cg-field">
+            <legend>吊梁与吊耳销孔</legend>
+            <div class="pair">
+              <label>吊梁质量 / t<input type="number" step="any" min="0" required v-model="form.beamMass" placeholder="按实填写" /></label>
+              <label>顶面至吊梁吊点 / m<input type="number" step="any" min="0" required v-model="form.beamRise" /></label>
+            </div>
+            <p class="muted">按吊梁与吊物重心竖向对齐计算。选取一组初始位置，再按实际销孔中心修改坐标。侧面预设外伸 0.15 m。</p>
+            <div class="pin-presets">
+              <button type="button" @click="presetPins('y')">两长侧面</button>
+              <button type="button" @click="presetPins('x')">两端面</button>
+              <button type="button" @click="presetPins('top')">顶面</button>
+            </div>
+            <div class="pin-row"><span/><span>x / m</span><span>y / m</span><span>z / m</span></div>
+            <div v-for="(p,i) in form.pins" :key="i" class="pin-row">
+              <strong>P{{i+1}}</strong>
+              <input v-for="k in (['x','y','z'] as const)" :key="k" type="number" step="any" required
+                :aria-label="`P${i+1} ${k} / m`" v-model.number="p[k]" />
+            </div>
+            <template v-if="Number.isFinite(sideOffset)">
+              <label>下索及附件最大包络半径 / mm
+                <input type="number" min=".000001" step="any" v-model="form.envelopeRadius" placeholder="选填，留空只校核中心线" />
+              </label>
+              <p class="muted" v-if="!pinIssue">下索中心线距侧面最小 {{sideOffset.toFixed(1)}} mm。
+                {{form.envelopeRadius!=='' ? '扣除包络后最小净距 '+(sideOffset- +form.envelopeRadius).toFixed(1)+' mm。' : '绳径与附件净距待核。'}}</p>
+            </template>
+          </fieldset>
           <RiggingHeight v-model="form.sling" label="吊钩与吊物的竖向距离" :body-height="+form.loadHeight" estimate/>
+          <p v-if="spread!==null" class="hint" :class="{'single-error':spread>60+1e-9}">
+            顶面至钩心 {{previewSlingHeight.toFixed(3)}} m · 最大索间夹角 {{spread.toFixed(2)}}°
+            {{spread>60+1e-9 ? '超过 60°，校核不通过。请增大钩高或调整吊点。' : '（限值 60°）'}}
+          </p>
+          <p v-if="form.useBeam && inputIssue && !slingMissing" class="hint single-error">{{inputIssue}}</p>
           <details>
             <summary>吊点与离地高度</summary>
             <div class="pair">
-              <label>吊点内缩 / m<input type="number" step="any" min="0" v-model="form.lugInset" /></label>
+              <label v-if="!form.useBeam">吊点内缩 / m<input type="number" step="any" min="0" v-model="form.lugInset" /></label>
               <label>吊物底面离地高度 / m<input required type="number" step="any" min="0" v-model="form.clearance" /></label>
             </div>
             <p class="muted">所需吊钩中心离地高度等于吊物底面离地高度加吊物底面至吊钩中心的竖向距离。</p>
@@ -326,7 +438,7 @@ async function save(fmt: string) {
                 v-model="form.hook"
             /></label>
             <label
-              >吊具及索具质量 / t<input
+              >{{form.useBeam ? '吊索具（不含吊梁）' : '吊具及索具质量'}} / t<input
                 required
                 type="number"
                 step="any"
@@ -334,6 +446,14 @@ async function save(fmt: string) {
                 v-model="form.rigging" /></label
             >
           </div>
+          <label>回转中心至车尾距离 / m（选填）
+            <input type="number" step="any" name="rear_offset_m" v-model="form.rearOffset"
+              placeholder="留空不标注" />
+          </label>
+          <p class="muted">
+            <template v-if="defaultRear != null && form.rearOffset === defaultRear">{{ rearLabel(configs, form.config) }}。</template>
+            留空或填入 ≤ 0 的数值，立面图不标注车尾至吊物的间距。
+          </p>
           <details>
             <summary>系数</summary>
             <div class="pair">
@@ -354,7 +474,7 @@ async function save(fmt: string) {
           <p class="status" :data-state="cap?.status">
             {{ cap?.status || '待计算' }}
           </p>
-          <span class="radius-label">{{ form.radiusMode === '指定工作幅度' ? '采用的表列工作幅度' : '校核满足的最大工作幅度' }}</span>
+          <span class="radius-label">{{ load?.angle_ok===false ? '性能表参考幅度（方案未通过）' : form.radiusMode === '指定工作幅度' ? '采用的表列工作幅度' : '校核满足的最大工作幅度' }}</span>
           <strong class="metric"
             >{{ cap?.max_radius ?? '—' }} <small>m</small></strong
           >
@@ -374,7 +494,10 @@ async function save(fmt: string) {
             <dd>{{ load?.sling_height_m?.toFixed(2) ?? '—' }} m</dd>
             <dt>所需吊钩中心离地高度</dt>
             <dd>{{ load?.required_lift_height_m?.toFixed(2) ?? '—' }} m</dd>
-            <dt>名义最大吊索拉力</dt>
+            <dt>钩心最大索间夹角（限值 60°）</dt>
+            <dd>{{load?.included_angle_deg.toFixed(2)}}°</dd>
+            <template v-if="load?.spreader"><dt>吊梁质量</dt><dd>{{load.spreader.mass_t}} t</dd></template>
+            <dt>{{load?.spreader ? '名义最大上索拉力' : '名义最大吊索拉力'}}</dt>
             <dd>{{ load?.max_force_t != null ? (load.max_force_t * 9.80665).toFixed(2) : '—' }} kN</dd>
             <dt>负荷率</dt>
             <dd>
@@ -385,7 +508,13 @@ async function save(fmt: string) {
               }}
             </dd>
           </dl>
-          <details v-if="load?.slings.length" class="sling-range"><summary>各吊索静力拉力范围</summary>
+          <details v-if="load?.spreader" class="sling-range" open><summary>垂直下索</summary>
+            <table><thead><tr><th>吊点</th><th>索长 / m</th><th>名义拉力 / kN</th><th>静力范围 / kN</th></tr></thead>
+              <tbody><tr v-for="s in load.spreader.lower" :key="s.index"><th>P{{s.index}}</th>
+                <td>{{s.length.toFixed(3)}}</td><td>{{s.force_kn.toFixed(2)}}</td>
+                <td>{{s.min_kn.toFixed(2)}}–{{s.max_kn.toFixed(2)}}</td></tr></tbody></table>
+          </details>
+          <details v-if="load?.slings.length" class="sling-range"><summary>{{load.spreader ? '上索' : '各吊索'}}静力拉力范围</summary>
             <table><thead><tr><th>吊索</th><th>名义拉力 / kN</th><th>静力范围 / kN</th></tr></thead>
               <tbody><tr v-for="s in load.slings" :key="s.index"><th>{{s.name}}</th>
                 <td>{{(s.force_t*9.80665).toFixed(2)}}</td>
@@ -426,7 +555,9 @@ async function save(fmt: string) {
           :width="+form.depth"
           :height="+form.loadHeight"
           :cg="cg"
-          :sling-height="previewSlingHeight"
+          :sling-height="previewSlingHeight>beamRise ? previewSlingHeight : 0"
+          :pins="form.useBeam ? form.pins : undefined"
+          :beam-rise="beamRise"
           :inset="+form.lugInset || 0"
           :weight="+form.payload || 0"
         />

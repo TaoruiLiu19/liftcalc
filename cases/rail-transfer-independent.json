@@ -1,0 +1,114 @@
+{
+  "kind": "rail.transfer",
+  "transfer": {
+    "length": 12,
+    "width": 3,
+    "height": 3,
+    "mass": 16,
+    "cg": [
+      1,
+      0,
+      0
+    ],
+    "cranes": [
+      {
+        "brand": "徐工",
+        "model": "XCT130L8_1",
+        "boom_buffer": 1,
+        "hook": 0.64,
+        "hook_rating": 75,
+        "rigging": 0.2,
+        "footprint_length": 11,
+        "footprint_width": 7.9
+      },
+      {
+        "brand": "徐工",
+        "model": "XCT130L8_1",
+        "boom_buffer": 1,
+        "hook": 0.64,
+        "hook_rating": 75,
+        "rigging": 0.2,
+        "footprint_length": 11,
+        "footprint_width": 7.9
+      }
+    ],
+    "start": [
+      -11,
+      0,
+      90
+    ],
+    "end": [
+      11,
+      0,
+      90
+    ],
+    "bottom": 1,
+    "gauge": 1.435,
+    "factor": 1.1,
+    "obstacles": [],
+    "auto_stations": true,
+    "auto_route": true,
+    "beam": {
+      "points": [
+        [
+          -4.2,
+          -1.65,
+          -0.45
+        ],
+        [
+          -4.2,
+          1.65,
+          -0.45
+        ],
+        [
+          4.2,
+          -1.65,
+          -0.45
+        ],
+        [
+          4.2,
+          1.65,
+          -0.45
+        ]
+      ],
+      "bars": [
+        {
+          "pins": [
+            1,
+            2
+          ],
+          "mass": 0.35,
+          "length": 3.8,
+          "width": 0.32,
+          "rating": 10,
+          "upper_span": 2.85,
+          "included_deg": 55
+        },
+        {
+          "pins": [
+            3,
+            4
+          ],
+          "mass": 0.4,
+          "length": 3.8,
+          "width": 0.32,
+          "rating": 15,
+          "upper_span": 2.85,
+          "included_deg": 55
+        }
+      ],
+      "lower_rigging": [
+        0.05,
+        0.05,
+        0.05,
+        0.05
+      ],
+      "rise": 1.35,
+      "envelope_radius_mm": 40
+    },
+    "plan_clearance": 0.3
+  },
+  "meta": {
+    "project": "双机独立吊梁 · 上轨示例"
+  }
+}

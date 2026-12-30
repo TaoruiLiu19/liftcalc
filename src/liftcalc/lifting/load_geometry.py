@@ -22,22 +22,33 @@
 形心的偏心，``run_i`` 为吊点在水平面上到吊钩投影的距离。偏心时四根索受力不同，
 这就是"重心偏心时四根索力不均"的来源。
 
-索长按调平后的几何位置计算；四索的竖向分担采用上式假定。
+顶面直吊按上式分配。吊梁的四点可任意布置，按竖向力与两轴力矩
+平衡求解非负反力范围，名义反力取可行线段中点。
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from itertools import combinations
 
 from liftcalc.core.errors import InfeasibleSectionError
 
-#: 未给吊索高度时，按"最短的一根索与水平面成 60°"推算吊索竖向高度
+# 以最远水平投影估算，使各上索偏离竖直不超过 30°。
 DEFAULT_SLING_ANGLE_TO_HORIZONTAL = 60.0
+MAX_INCLUDED_ANGLE = 60.0
 #: 索与竖直夹角超过此值（即与水平夹角小于 45°）要提示
 MAX_SLING_ANGLE_FROM_VERTICAL = 45.0
 #: 重心偏心的数值容差（m），小于它按"无偏心"处理
 CG_TOL = 1e-6
+
+
+@dataclass(frozen=True)
+class Spreader:
+    mass_t: float
+    rise_m: float  # 吊物顶面至吊梁等效吊点平面
+    points: tuple[tuple[float, float, float], ...]  # 吊耳销孔中心
+    envelope_radius_mm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -52,6 +63,7 @@ class LoadShape:
     cg_z: float = 0.0
     lug_inset: float = 0.0
     sling_height: float | None = None
+    spreader: Spreader | None = None
 
     def validate(self) -> None:
         for name, value in (("长", self.length), ("宽", self.width), ("高", self.height)):
@@ -71,6 +83,33 @@ class LoadShape:
             not math.isfinite(self.sling_height) or self.sling_height <= 0
         ):
             raise InfeasibleSectionError("吊物顶面至吊钩中心的竖向距离必须为正")
+        if self.spreader:
+            beam = self.spreader
+            if self.lug_inset or len(beam.points) != 4:
+                raise InfeasibleSectionError("吊梁需单独指定四个吊点，不适用吊点内缩")
+            if not all(math.isfinite(v) and v > 0 for v in (beam.mass_t, beam.rise_m)):
+                raise InfeasibleSectionError("吊梁质量和顶面至吊梁吊点高度须为正")
+            if self.sling_height is not None and self.sling_height <= beam.rise_m:
+                raise InfeasibleSectionError("吊钩中心须高于吊梁吊点平面")
+            radius = beam.envelope_radius_mm
+            if radius is not None and (not math.isfinite(radius) or radius <= 0):
+                raise InfeasibleSectionError("下索及附件包络半径须为正")
+            for i, (x, y, z) in enumerate(beam.points, 1):
+                if not all(map(math.isfinite, (x, y, z))) or abs(z) > self.height / 2:
+                    raise InfeasibleSectionError(f"吊点 {i} 高度超出吊物范围")
+                dx, dy = abs(x) - self.length / 2, abs(y) - self.width / 2
+                if dx > 0 and dy > 0:
+                    raise InfeasibleSectionError(f"吊点 {i} 须对应吊物的一个侧面或顶面")
+                if z < self.height / 2 and max(dx, dy) <= 0:
+                    raise InfeasibleSectionError(f"吊点 {i} 的垂直下索穿过或贴靠吊物，请将销孔外伸至轮廓外")
+                if z < self.height / 2 and radius and max(dx, dy)*1000 <= radius + 1e-9:
+                    raise InfeasibleSectionError(f"吊点 {i} 的下索及附件包络触及吊物，请增大销孔外伸量")
+
+    def min_side_offset_mm(self) -> float | None:
+        if not self.spreader:
+            return None
+        return min((1000 * max(abs(x)-self.length/2, abs(y)-self.width/2)
+                    for x,y,z in self.spreader.points if z < self.height/2), default=None)
 
     # ---- 派生量 -----------------------------------------------------------
     @property
@@ -87,14 +126,18 @@ class LoadShape:
         return self.cg_x, self.cg_y
 
     def default_sling_height(self) -> float:
-        """按最短索与水平成 60° 推算吊索竖向高度。"""
-        run = math.hypot(self.lug_x - abs(self.cg_x), self.lug_y - abs(self.cg_y))
-        return run * math.tan(math.radians(DEFAULT_SLING_ANGLE_TO_HORIZONTAL))
+        """按最远上索与水平成 60° 推算顶面至钩心距离。"""
+        run = max(math.hypot(p.x - self.cg_x, p.y - self.cg_y) for p in lugs(self))
+        return self.beam_rise + run * math.tan(math.radians(DEFAULT_SLING_ANGLE_TO_HORIZONTAL))
+
+    @property
+    def beam_rise(self) -> float:
+        return self.spreader.rise_m if self.spreader else 0.0
 
 
 @dataclass(frozen=True)
 class Lug:
-    """吊点：顶面一个角点（吊物局部坐标，m）。"""
+    """吊物吊点（吊物局部坐标，m）。"""
 
     index: int
     name: str
@@ -130,6 +173,8 @@ class SlingReport:
     max_angle_deg: float
     min_angle_deg: float
     notes: tuple[str, ...]
+    included_angle_deg: float
+    governing_pair: tuple[int, int]
 
 
 @dataclass(frozen=True)
@@ -144,7 +189,9 @@ class DualSplit:
 
 
 def lugs(shape: LoadShape) -> tuple[Lug, ...]:
-    """四个顶面角点，按「远前 / 近前 / 远后 / 近后」排列。"""
+    """自定义吊耳按输入编号，默认按远前、近前、远后、近后排列。"""
+    if shape.spreader:
+        return tuple(Lug(i, f"P{i}", *p) for i, p in enumerate(shape.spreader.points, 1))
     x, y, z = shape.lug_x, shape.lug_y, shape.height / 2
     return (
         Lug(1, "远前", x, y, z),
@@ -154,6 +201,50 @@ def lugs(shape: LoadShape) -> tuple[Lug, ...]:
     )
 
 
+def _reaction_bounds(points: tuple[Lug, ...], x: float, y: float) -> list[tuple[float, float]]:
+    """四竖向反力满足三个平衡方程。可行线段的端点至少有一索反力为零。"""
+    def cross(a: Lug, b: Lug) -> float:
+        return (a.x - x) * (b.y - y) - (a.y - y) * (b.x - x)
+
+    if any(math.hypot(a.x - b.x, a.y - b.y) < CG_TOL for a, b in combinations(points, 2)):
+        raise InfeasibleSectionError("吊梁吊点水平投影重合")
+    solutions = []
+    for a, b, c in combinations(points, 3):
+        areas = (cross(b, c), cross(c, a), cross(a, b))
+        total = sum(areas)
+        if abs(total) < 1e-12:
+            continue
+        shares = [0.0] * 4
+        for point, area in zip((a, b, c), areas):
+            shares[point.index - 1] = area / total
+        if min(shares) >= -1e-10:
+            solutions.append(shares)
+    bounds = [(max(0.0, min(s)), max(s)) for s in zip(*solutions)]
+    if not bounds or any(high <= 1e-10 for _, high in bounds):
+        raise InfeasibleSectionError("重心水平投影须严格位于四吊点围成的区域内，吊点不得全部共线")
+    return bounds
+
+
+def vertical_reaction_bounds(shape: LoadShape) -> list[tuple[float, float]]:
+    """四根竖直下索在吊物一端的静力可行分担比例，不假定索具刚度。"""
+    shape.validate()
+    return _reaction_bounds(lugs(shape), shape.cg_x, shape.cg_y)
+
+
+def _included_angle(points: tuple[Lug, ...], shape: LoadShape, height: float):
+    """在钩心比较全部六对上索的三维单位向量。"""
+    def unit(p: Lug):
+        v = (p.x - shape.cg_x, p.y - shape.cg_y, -height)
+        length = math.hypot(*v)
+        return tuple(t / length for t in v)
+
+    def angle(a: Lug, b: Lug):
+        chord = math.dist(unit(a), unit(b))
+        return math.degrees(2 * math.asin(min(1.0, chord / 2)))
+
+    return max((angle(a, b), (a.index, b.index)) for a, b in combinations(points, 2))
+
+
 def sling_report(shape: LoadShape, weight_t: float) -> SlingReport:
     """四索几何与索力。weight_t 是吊件重量（t），不含吊钩与索具。"""
     shape.validate()
@@ -161,7 +252,8 @@ def sling_report(shape: LoadShape, weight_t: float) -> SlingReport:
         raise InfeasibleSectionError("吊物质量必须为正")
 
     derived = shape.sling_height is None
-    height = shape.default_sling_height() if derived else float(shape.sling_height or 0.0)
+    rise = shape.default_sling_height() if derived else float(shape.sling_height or 0.0)
+    height = rise - shape.beam_rise
     if height <= 0:
         raise InfeasibleSectionError("吊物顶面至吊钩中心的竖向距离必须为正")
 
@@ -169,25 +261,29 @@ def sling_report(shape: LoadShape, weight_t: float) -> SlingReport:
     span_y = 2 * shape.lug_y
     fx = 2 * shape.cg_x / span_x
     fy = 2 * shape.cg_y / span_y
-    if abs(fx) >= 1 or abs(fy) >= 1:
+    if not shape.spreader and (abs(fx) >= 1 or abs(fy) >= 1):
         raise InfeasibleSectionError(
             "重心水平投影超出四个吊点围成的范围，无法维持所设水平吊装姿态"
         )
 
     items: list[Sling] = []
-    for lug in lugs(shape):
-        sx = 1.0 if lug.x > 0 else -1.0
-        sy = 1.0 if lug.y > 0 else -1.0
-        # Moments fix the total vertical reactions on each side. At their
-        # intersection the corner share can vary while all four remain nonnegative.
-        side_x = (1 + sx * fx) / 2
-        side_y = (1 + sy * fy) / 2
-        fraction = side_x * side_y
-        lower = max(0.0, side_x + side_y - 1)
-        upper = min(side_x, side_y)
+    points = lugs(shape)
+    bounds = _reaction_bounds(points, shape.cg_x, shape.cg_y) if shape.spreader else []
+    upper_weight = weight_t + (shape.spreader.mass_t if shape.spreader else 0.0)
+    included, pair = _included_angle(points, shape, height)
+    for lug in points:
+        if bounds:
+            lower, upper = bounds[lug.index - 1]
+            fraction = (lower + upper) / 2
+        else:
+            side_x = (1 + (fx if lug.x > 0 else -fx)) / 2
+            side_y = (1 + (fy if lug.y > 0 else -fy)) / 2
+            fraction = side_x * side_y
+            lower = max(0.0, side_x + side_y - 1)
+            upper = min(side_x, side_y)
         run = math.hypot(lug.x - shape.cg_x, lug.y - shape.cg_y)
         angle = math.degrees(math.atan2(run, height))
-        full_tension = weight_t * math.hypot(run, height) / height
+        full_tension = upper_weight * math.hypot(run, height) / height
         items.append(
             Sling(
                 index=lug.index,
@@ -209,15 +305,18 @@ def sling_report(shape: LoadShape, weight_t: float) -> SlingReport:
     notes: list[str] = []
     if derived:
         notes.append(
-            f"未输入吊物顶面至吊钩中心的竖向距离，按最短吊索与水平面成 {DEFAULT_SLING_ANGLE_TO_HORIZONTAL:.0f}° "
-            f"推算为 {height:.2f} m"
+            f"按水平距离最远的上索与水平面成 60° 估算，吊物顶面至钩心 {rise:.2f} m"
         )
     if max(angles) > MAX_SLING_ANGLE_FROM_VERTICAL + 1e-9:
         notes.append(
             f"吊索与竖直方向夹角最大 {max(angles):.1f}°，超过 {MAX_SLING_ANGLE_FROM_VERTICAL:.0f}°，"
             "建议加长吊索或改用横梁"
         )
-    if max(forces) - min(forces) > 1e-6:
+    if shape.spreader:
+        notes.append("吊梁按刚性梁系、梁重心与吊物重心竖向对齐计算。另核梁体、吊耳、索具承载及实际净空。")
+        if shape.min_side_offset_mm() is not None and shape.spreader.envelope_radius_mm is None:
+            notes.append("侧吊仅核对下索中心线，未输入下索及附件最大包络半径，实际净距待核。")
+    elif max(forces) - min(forces) > 1e-6:
         notes.append(
             f"四根吊索的名义拉力因重心偏移而不同，最大 {max(forces)*9.80665:.2f} kN、最小 {min(forces)*9.80665:.2f} kN"
             f"（相差 {max(forces) / max(min(forces), 1e-9):.2f} 倍）"
@@ -229,7 +328,9 @@ def sling_report(shape: LoadShape, weight_t: float) -> SlingReport:
 
     return SlingReport(
         slings=tuple(items),
-        sling_height=height,
+        sling_height=rise,
+        included_angle_deg=included,
+        governing_pair=pair,
         derived_height=derived,
         max_force_t=max(forces),
         min_force_t=min(forces),

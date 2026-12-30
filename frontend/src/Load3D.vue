@@ -9,6 +9,8 @@ const props = withDefaults(
     cg?: { x: number; y: number; z: number }
     slingHeight?: number
     inset?: number
+    pins?: {x:number; y:number; z:number}[]
+    beamRise?: number
     weight?: number
   }>(),
   { cg: () => ({ x: 0, y: 0, z: 0 }), slingHeight: 3.2, inset: 0, weight: 0 },
@@ -39,7 +41,7 @@ const model = computed(() => {
   const hz = H / 2
   const inset = props.inset
   const apex = { x: props.cg.x, y: props.cg.y, z: hz + props.slingHeight }
-  const lugs = [
+  const lugs = props.pins ?? [
     { x: hx - inset, y: hy - inset, z: hz },
     { x: -(hx - inset), y: hy - inset, z: hz },
     { x: hx - inset, y: -(hy - inset), z: hz },
@@ -47,9 +49,9 @@ const model = computed(() => {
   ]
   const corners = [-hx, hx].flatMap((x) => [-hy, hy].flatMap((y) => [-hz, hz].map((z) => ({ x, y, z }))))
   const axis = Math.max(hx, hy) * 1.85 + 0.3
-  const axisZ = apex.z + 0.9
+  const axisZ = Math.max(apex.z,hz+(props.beamRise || 0)) + 0.9
 
-  const pts = [...lugs.map((p) => ({ ...p, z: apex.z })), ...corners, { x: axis, y: 0, z: 0 }, { x: 0, y: axis, z: 0 }, { x: 0, y: 0, z: axisZ }]
+  const pts = [...lugs, ...lugs.map((p) => ({ ...p, z: axisZ })), ...corners, { x: axis, y: 0, z: 0 }, { x: 0, y: axis, z: 0 }, { x: 0, y: 0, z: axisZ }]
   const projected = pts.map((p) => project(p.x, p.y, p.z))
   const us = projected.map((p) => p[0])
   const vs = projected.map((p) => p[1])
@@ -81,7 +83,12 @@ const model = computed(() => {
   const origin = at({ x: 0, y: 0, z: 0 })
   const cg = at({ x: props.cg.x, y: props.cg.y, z: props.cg.z })
   const hook = at(apex)
-  const slings = lugs.map((lug) => ({ a: hook, b: at(lug), lug: at(lug) }))
+  const slings = lugs.map(lug => ({
+    a:hook, b:at({...lug,z:hz+(props.beamRise || 0)}), lug:at(lug),
+    angle: Math.atan2(lug.y-props.cg.y,lug.x-props.cg.x),
+  }))
+  const ring = [...slings].sort((a,b)=>a.angle-b.angle).map(s=>s.b)
+  const beam = ring.map(b=>`${b.x},${b.y}`).join(' ')
   const axes = [
     { a: origin, b: at({ x: axis, y: 0, z: 0 }), label: 'x（长度，远离起重机）', tag: 'x', dx: 6, dy: 4, anchor: 'start' },
     { a: origin, b: at({ x: 0, y: axis, z: 0 }), label: `y（宽度 B=${B.toFixed(2)} m）`, tag: 'y', dx: -6, dy: -6, anchor: 'end' },
@@ -94,10 +101,29 @@ const model = computed(() => {
   })
   const labels = [
     { p: mid(box.bottom[0], box.bottom[1]), text: `L=${L.toFixed(2)} m`, dx: 0, dy: 26, anchor: 'middle' },
-    { p: mid(box.top[3], box.bottom[3]), text: `H=${H.toFixed(2)} m`, dx: -14, dy: 4, anchor: 'end' },
+    { p: mid(box.top[3], box.bottom[3]), text: `H=${H.toFixed(2)} m`, dx: props.pins ? -36 : -14, dy: 4, anchor: 'end' },
   ]
 
-  return { box, edges, axes, slings, hook, cg, origin, labels, scale, L, B, H, hx, hy, hz }
+  // 在屏幕坐标内给编号留位，避开吊物、梁、索及已放置的编号。
+  const strokes = [...edges, ...axes, ...slings, {a:hook,b:cg},
+    ...slings.map(s=>({a:s.b,b:s.lug})), ...ring.map((a,i)=>({a,b:ring[(i+1)%ring.length]}))]
+  const pinLabels: {x:number; y:number}[] = []
+  if (props.pins) for (const {lug} of slings) {
+    const candidates = [17,24,32,42].flatMap(r=>[0,8,2,6,-2,-6,4,1,7,-1,-7,3,5,-3,-5].map(n=>({
+      x:lug.x+r*Math.cos(n*Math.PI/8), y:lug.y+r*Math.sin(n*Math.PI/8),
+    })))
+    const position = candidates.find(({x,y})=>{
+      if (pinLabels.some(p=>Math.abs(p.x-x)<23 && Math.abs(p.y-y)<16)) return false
+      if (Math.abs(cg.x-x)<36 && Math.abs(cg.y-y)<20) return false
+      return strokes.every(({a,b})=>{
+        const dx=b.x-a.x, dy=b.y-a.y
+        const t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy || 1)))
+        return Math.hypot(x-a.x-t*dx,y-a.y-t*dy)>10
+      })
+    })
+    pinLabels.push(position ?? candidates[0])
+  }
+  return { box, edges, axes, slings, beam, pinLabels, hook, cg, origin, labels, scale, L, B, H, hx, hy, hz }
 })
 </script>
 
@@ -130,9 +156,17 @@ const model = computed(() => {
         />
       </g>
       <line v-if="slingHeight>0" class="plumb" :x1="model.hook.x" :y1="model.hook.y" :x2="model.cg.x" :y2="model.cg.y" />
+      <g v-if="pins" class="sling">
+        <polygon :points="model.beam" fill="none" stroke="#348ba6" stroke-width="5" stroke-linejoin="round" />
+        <g v-for="(s,i) in model.slings" :key="i">
+          <line :x1="s.b.x" :y1="s.b.y" :x2="s.lug.x" :y2="s.lug.y" />
+          <circle :cx="s.lug.x" :cy="s.lug.y" r="3.5" class="load-pin"/>
+        </g>
+      </g>
       <g v-if="slingHeight>0" class="sling">
         <line v-for="(sling, index) in model.slings" :key="index" :x1="sling.a.x" :y1="sling.a.y" :x2="sling.b.x" :y2="sling.b.y" />
-        <circle v-for="(sling, index) in model.slings" :key="`lug-${index}`" :cx="sling.lug.x" :cy="sling.lug.y" r="4" />
+        <circle v-for="(sling, index) in model.slings" :key="`lug-${index}`" :cx="sling.b.x" :cy="sling.b.y"
+          :r="pins ? 4 : 3.5" :class="{ 'load-pin': !pins }" />
         <circle :cx="model.hook.x" :cy="model.hook.y" r="7" class="hook" />
         <text :x="model.hook.x - 12" :y="model.hook.y + 2" text-anchor="end" class="hook-label">吊钩</text>
       </g>
@@ -140,6 +174,10 @@ const model = computed(() => {
         <text v-for="(label, index) in model.labels" :key="index" :x="label.p.x + label.dx" :y="label.p.y + label.dy" :text-anchor="label.anchor">
           {{ label.text }}
         </text>
+      </g>
+      <g class="sling">
+        <text v-for="(p,i) in model.pinLabels" :key="i" :x="p.x" :y="p.y+4"
+          text-anchor="middle" class="hook-label pin-tag">P{{i+1}}</text>
       </g>
       <g class="cg">
         <line :x1="model.origin.x" :y1="model.origin.y" :x2="model.cg.x" :y2="model.cg.y" stroke-dasharray="5 4" />

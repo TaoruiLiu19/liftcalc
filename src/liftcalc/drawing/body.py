@@ -78,12 +78,13 @@ def axle_stations(count: int | None, model_name: str = "") -> tuple[float, ...]:
 
 
 def draw_truck(figure: Figure, paper, axles: int | None, hinge: tuple[float, float],
-               model_name: str = "", *, upper_figure: Figure | None = None) -> None:
+               model_name: str = "", *, upper_figure: Figure | None = None,
+               rear_offset: float = MODEL_REAR) -> None:
     """按参考图描点画车身；轮胎用真实圆，半径不随轴数变化。"""
 
     def point(horizontal: float, vertical: float) -> tuple[float, float]:
         return paper(
-            MODEL_REAR - (horizontal - 64.0) * TRACE_M / TRACE_PX,
+            rear_offset - (horizontal - 64.0) * TRACE_M / TRACE_PX,
             (GROUND_PX - vertical) / PX_PER_M,
         )
 
@@ -137,6 +138,7 @@ def draw_truck(figure: Figure, paper, axles: int | None, hinge: tuple[float, flo
                 closed=False, fine=True)
 
     # 上车可与主臂一道投影，下车仍保留独立的底盘侧视轮廓。
+    rear_offset = MODEL_REAR  # 上车与回转中心固定，下车按机型资料平移。
     if upper_figure is not None:
         figure = upper_figure
     # 回转支承、上车底架和配重分层；臂根耳板直接落在上车底架上。

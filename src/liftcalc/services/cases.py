@@ -254,6 +254,23 @@ class LoadCgModel(BaseModel):
     z: float = 0.0
 
 
+class SpreaderPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    x: float
+    y: float
+    z: float
+
+
+class SpreaderModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    mass_t: float = Field(gt=0)
+    rise_m: float = Field(gt=0)
+    envelope_radius_mm: float | None = Field(default=None, gt=0)
+    points: list[SpreaderPoint] = Field(min_length=4, max_length=4)
+
+
 class LoadModel(BaseModel):
     """吊物真实尺寸与吊点/吊索参数（m）。"""
 
@@ -265,6 +282,7 @@ class LoadModel(BaseModel):
     cg: LoadCgModel = Field(default_factory=LoadCgModel)
     lug_inset_m: float = Field(default=0.0, ge=0)
     sling_height_m: float | None = Field(default=None, gt=0)
+    spreader: SpreaderModel | None = None
 
 
 class DualLiftModel(BaseModel):
@@ -285,6 +303,8 @@ class CapabilityCase(CaseEnvelope):
     kind: Literal["crane.capability"]
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     target_radius: float | None = Field(default=None, gt=0)
+    # 旧算例未提供字段时沿用原厂数据。显式留空或非正值关闭间距标注。
+    rear_offset_m: float | Literal["auto", ""] | None = "auto"
     config: str | None = None
     mode: Literal["single", "dual"] = "single"
     payload: float

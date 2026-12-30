@@ -1,5 +1,11 @@
 import type { Model } from './types'
 
+export function rearLabel(rows: Model[], config: string) {
+  const labels = new Set(rows.filter(row=>!config || row.config===config).map(row=>row.rear_label))
+  if (labels.size>1) return '按最终选用的工况匹配车尾尺寸'
+  return [...labels][0] || '暂无车尾尺寸'
+}
+
 export const craneModelKey = (row: Pick<Model, 'brand' | 'model'>) => JSON.stringify([row.brand, row.model])
 
 export function groupCraneModels(rows: Model[]) {

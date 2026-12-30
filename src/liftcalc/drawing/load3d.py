@@ -14,7 +14,7 @@ import math
 
 from liftcalc.core.result import ComputationResult
 from liftcalc.drawing.annotation import clear_annotation_lines, nearby_labels, place_label
-from liftcalc.drawing.dim import dash_dot
+from liftcalc.drawing.dim import dash_dot, leader
 from liftcalc.drawing.primitives import (
     ALIGN_CENTER,
     ALIGN_LEFT,
@@ -119,7 +119,11 @@ def load_figure(result: ComputationResult) -> Figure | None:
     ]
 
     # ---- 先算投影外包，再定比例与位置 -------------------------------------
-    points = [apex, *lugs]
+    beam = load.get("spreader")
+    if beam:
+        lugs = [(p["x"], p["y"], p["z"]) for p in beam["lower"]]
+    joints = [(x, y, hz + beam["rise_m"]) for x, y, _ in lugs] if beam else lugs
+    points = [apex, *lugs, *joints]
     for sx in (-1, 1):
         for sy in (-1, 1):
             for sz in (-1, 1):
@@ -183,11 +187,21 @@ def load_figure(result: ComputationResult) -> Figure | None:
 
     # ---- 吊点、吊索、吊钩 ------------------------------------------------
     hook = frame(*apex)
-    for lug in lugs:
-        target = frame(*lug)
+    if beam:
+        ring = sorted(joints, key=lambda p: math.atan2(p[1]-hook_y, p[0]-hook_x))
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            figure.add(Line(*frame(*a), *frame(*b), LAYER_OUTLINE))
+        end = max((frame(*p) for p in joints), key=lambda p: p[0])
+        leader(figure, end, (end[0]+7, end[1]+7), "吊梁", height=2.8, dot=False)
+    for index, (lug, joint) in enumerate(zip(lugs, joints), 1):
+        target = frame(*joint)
+        if beam:
+            pin = frame(*lug)
+            figure.add(Line(*target, *pin, LAYER_RIGGING), Circle(*pin, .75, LAYER_RIGGING, filled=True))
+            labels.append(Text(pin[0]+2, pin[1], f"P{index}", height=2.5, layer=LAYER_NOTE))
         figure.add(Line(x1=hook[0], y1=hook[1], x2=target[0], y2=target[1],
                         layer=LAYER_RIGGING),
-                   Circle(cx=target[0], cy=target[1], r=0.85, layer=LAYER_RIGGING))
+                   Circle(*target, .85 if beam else .75, LAYER_RIGGING, filled=not beam))
     figure.add(Circle(cx=hook[0], cy=hook[1], r=2.2, layer=LAYER_RIGGING))
     labels.append(Text(hook[0]-3.2,hook[1]+1.2,"吊钩",height=2.8,align=ALIGN_RIGHT,layer=LAYER_NOTE))
 
@@ -232,7 +246,7 @@ def load_figure(result: ComputationResult) -> Figure | None:
         forces = [float(item["force_t"])*9.80665 for item in slings]
         angles = [float(item["angle_deg"]) for item in slings]
         figure.add(Text(x=PAGE_W - 8.0, y=12.0,
-                        content=f"名义吊索拉力 {min(forces):.2f}–{max(forces):.2f} kN",
+                        content=("名义上索拉力 " if beam else "名义吊索拉力 ") + f"{min(forces):.2f}–{max(forces):.2f} kN",
                         height=3.2, align=ALIGN_RIGHT))
         figure.add(Text(x=PAGE_W - 8.0, y=7.6,
                         content=f"与竖直夹角 {min(angles):.1f}°–{max(angles):.1f}°",

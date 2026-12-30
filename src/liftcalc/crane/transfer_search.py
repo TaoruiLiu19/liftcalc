@@ -7,7 +7,7 @@ from bisect import bisect_left
 from functools import lru_cache
 
 from liftcalc.crane.transfer import (
-    RouteTooLong, StationGeometry, _RouteClearanceRejected, analyze, clearance, point_segment, segment_gap, world,
+    RouteTooLong, StationGeometry, _RouteClearanceRejected, analyze, beam_pose, clearance, point_segment, segment_gap, world,
 )
 
 
@@ -41,7 +41,8 @@ def lattice_routes(case, charts, loads, limit, *, refinement=1, boxes=None, peak
         boxes = [c.box for c in case.cranes]
     columns = [[r["radius"] for r in chart] for chart in charts]
     a, b = case.cranes
-    lug_a, lug_b = case.lugs
+    lug_a, lug_b = case.hooks
+    beams = case.beam_bodies
     gap = case.plan_clearance + 0.12  # Leave room for the final swept-interval bound.
     disks = [(o[:2], o[2]) for o in case.obstacles]
 
@@ -60,6 +61,12 @@ def lattice_routes(case, charts, loads, limit, *, refinement=1, boxes=None, peak
             return None
         if any(clearance(case, pose, o) <= gap for o in case.obstacles):
             return None
+        for _,beam in beams:
+            bp = beam_pose(pose, beam.pose)
+            if any(box.separation(bp,beam.length,beam.width) <= gap for box in boxes):
+                return None
+            if any(clearance(beam,bp,o) <= gap for o in case.obstacles):
+                return None
         hooks = world(pose, lug_a), world(pose, lug_b)
         radii = math.dist(a.center, hooks[0]), math.dist(b.center, hooks[1])
         largest = max(radii)

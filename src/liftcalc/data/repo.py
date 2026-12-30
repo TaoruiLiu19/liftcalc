@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from liftcalc.core.errors import DataError
+from liftcalc.data.rear import rear_dimension
 
 Row = dict[str, Any]
 
@@ -73,8 +74,10 @@ class Repo:
             brand, model, name = row["brand"], row["model"], row["config"]
             key = brand, model, name
             if key not in configs:
+                rear = rear_dimension(brand, model, name)
                 configs[key] = {
                     "brand": brand, "model": model, "config": name,
+                    "rear_label": rear.label, "rear_offset_m": rear.offset_m,
                     "tonnage_class_t": row["tonnage_class_t"], "hook_main_t": row["hook_main_t"],
                     "main_hooks": hooks.get((brand, model), []), "booms": [], "boom_ratings": [],
                 }

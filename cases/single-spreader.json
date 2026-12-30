@@ -1,0 +1,47 @@
+{
+  "kind": "crane.capability",
+  "payload": 10,
+  "hook_mass": 0.616,
+  "rigging": 0.3,
+  "crane": {
+    "brand": "徐工",
+    "model": "QY70K-1"
+  },
+  "load": {
+    "length_m": 6,
+    "width_m": 3,
+    "height_m": 2.5,
+    "cg": {
+      "x": 0.2,
+      "y": -0.1,
+      "z": 0
+    },
+    "spreader": {
+      "mass_t": 0.8,
+      "rise_m": 0.9,
+      "envelope_radius_mm": 40,
+      "points": [
+        {
+          "x": 2.3,
+          "y": 1.65,
+          "z": 0.2
+        },
+        {
+          "x": -2.1,
+          "y": 1.7,
+          "z": 0
+        },
+        {
+          "x": 3.2,
+          "y": -1,
+          "z": -1.25
+        },
+        {
+          "x": -2.4,
+          "y": -1.6,
+          "z": -0.3
+        }
+      ]
+    }
+  }
+}

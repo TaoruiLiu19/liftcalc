@@ -119,6 +119,229 @@ def data():
     return data
 
 
+def independent_input():
+    return json.loads((ROOT/"cases/rail-transfer-independent.json").read_text("utf8"))["transfer"]
+
+
+def test_independent_beams_have_two_separate_moment_balances():
+    data = independent_input()
+    rig = data["beam"]
+    rig["points"][0][2] = .5
+    rig["bars"][0].update(upper_span=0, upper_offset=.12, cg_offset=-.2)
+    rig["bars"][1].update(upper_offset=.12)
+    data["cg"][1] = (.12*16.95+.2*.35)/16
+    case = Transfer.model_validate(data)
+    state = case.beam_statics()
+    assert case.hooks == ((-4.2,.12),(4.2,.12))
+    assert len(case.upper_eyes(0)) == 1 and len(case.upper_eyes(1)) == 2
+    assert state["lower"][0]["length"] == pytest.approx(2.35)
+    assert state["bars"][1]["upper_kn"] == pytest.approx(
+        9.80665*state["bars"][1]["support"]/(2*math.cos(math.radians(27.5))))
+    assert sum(p["force_kn"] for p in state["lower"]) == pytest.approx(case.mass*9.80665)
+    for axis in (0,1):
+        assert sum(p["force_kn"]*p["point"][axis] for p in state["lower"]) == pytest.approx(
+            9.80665*case.mass*case.cg[axis])
+    for bar,check in zip(case.beam.bars,state["bars"]):
+        left,right = (state["lower"][n-1]["top_kn"] for n in bar.pins)
+        assert left + right == pytest.approx(check["load"]*9.80665)
+        assert (right-left)*check["span"]/2 == pytest.approx(
+            9.80665*(check["support"]*bar.upper_offset-bar.mass*bar.cg_offset))
+
+
+@pytest.mark.parametrize("bad", [dict(included_deg=61), dict(upper_span=4), dict(length=3)])
+def test_independent_upper_attachment_limits(bad):
+    data = independent_input()
+    data["beam"]["bars"][0].update(bad)
+    with pytest.raises(ValueError):
+        Transfer.model_validate(data)
+
+
+def test_independent_beams_reject_unworkable_layouts():
+    data = independent_input()
+    data["beam"]["bars"][1]["pins"] = [1,4]
+    with pytest.raises(ValueError,match="各使用一次"):
+        Transfer.model_validate(data)
+    data = independent_input()
+    for bar,pins in zip(data["beam"]["bars"],([1,4],[2,3])):
+        bar.update(length=10,pins=pins)
+    with pytest.raises(ValueError,match="相交"):
+        Transfer.model_validate(data)
+    data = independent_input()
+    data["beam"]["bars"][0]["upper_offset"] = .1
+    with pytest.raises(ValueError,match="合成重心偏离"):
+        Transfer.model_validate(data).shares()
+    data = independent_input()
+    for bar in data["beam"]["bars"]:
+        bar.update(upper_span=0,upper_offset=1.65)
+    data["cg"][1] = 0
+    data["beam"]["bars"][1]["upper_offset"] = -1.65
+    data["cg"][0] = -.05*4.2/16
+    with pytest.raises(ValueError,match="无法保持受拉"):
+        Transfer.model_validate(data).shares()
+
+
+def test_independent_beam_ratings_and_tip_clearance(tmp_path):
+    from liftcalc.data.importer import build_db
+    db = tmp_path/"rig.sqlite"
+    build_db(ROOT/"src/liftcalc/data/pack",db,"test")
+    data = independent_input()
+    data.update(auto_stations=False,auto_route=False,start=[0,0,0],end=[0,0,0])
+    for c,y in zip(data["cranes"],(-10,10)):
+        c.update(center=[0,y],footprint_width=4)
+    a,b = data["beam"]["bars"]
+    a.update(rating=None)
+    b.update(rating=10)
+    case = Transfer.model_validate(data)
+    result = analyze(case, Repo(db), diagnostics=True)
+    assert all("A 吊梁额定载荷待核" in s["unknown"] and "B 吊梁额定载荷超限" in s["unsafe"]
+               for s in result["segments"])
+    # Opposite the B boom so that only the beam tip intersects the disk.
+    case.obstacles = [(4.2,-1.85,.05)]
+    result = analyze(case, Repo(db))
+    assert result["clearance"]["pair"].startswith("B 吊梁 / 障碍物")
+
+
+def test_independent_beam_export(tmp_path):
+    from liftcalc.data.importer import build_db
+    db = tmp_path/"independent.sqlite"
+    build_db(ROOT/"src/liftcalc/data/pack",db,"test")
+    api = DesktopApi(Repo(db))
+    r = api.calculate(dict(kind="rail.transfer", transfer=independent_input()))
+    assert all(not s["unsafe"] and not s["unknown"] for s in r["segments"])
+    assert "独立吊梁与四根垂直下索" in api.report(r["report_id"])
+    assert "A 吊梁 P1、P2" in r["drawings"][2]["svg"]
+    assert "B 吊梁 P3、P4" in r["drawings"][3]["svg"]
+    for i,d in enumerate(r["drawings"]):
+        fig = api._get(d["id"])[1]
+        captions = [p for p in fig.primitives if isinstance(p,Text) and p.content]
+        assert not any(overlaps(a.bbox(),b.bbox()) for a,b in combinations(captions,2))
+        if i in (2,3,4):
+            dots = [p for p in fig.primitives if isinstance(p,Circle) and p.filled and p.layer==LAYER_RIGGING]
+            assert len(dots) == (4 if i==4 else 2)
+            for p in dots:
+                assert any(isinstance(s,Line) and s.layer==LAYER_RIGGING and s.x1==s.x2==p.cx
+                           and s.y1==p.cy and s.y2>s.y1 for s in fig.primitives)
+
+
+def beam_input(**kwargs):
+    defaults = dict(length=12, width=3.8, mass=2, rating=20, envelope_radius_mm=40,
+                    points=[[-4,-1.65,0],[4,-1.65,.2],[4,1.65,.5],[-4,1.65,-.2]])
+    return {**defaults,**kwargs}
+
+
+def test_beam_offsets_and_two_stage_moments(data):
+    data["transfer"].update(lugs=[[-4,0],[4,0]], cg=[1,0,0],
+        beam=beam_input(mass=1.5,center=[.2,0],cg=[-.2,0],lower_rigging=[.1,.3,.3,.1]))
+    case=Transfer.model_validate(data["transfer"])
+    state=case.beam_statics()
+    assert len(state["lower"])==4
+    assert [p["length"] for p in state["lower"]]==pytest.approx([2.5,2.3,2,2.7])
+    assert sum(p["max_kn"] for p in state["lower"])>16*9.80665
+    assert state["total"] == pytest.approx(18.3)
+    assert state["demand"] == pytest.approx(16.8*case.factor)
+    for axis in (0,1):
+        moment=sum(p[axis]*18.3*f for p,f in zip(case.hooks,case.shares()))
+        assert moment == pytest.approx(16*case.cg[axis]+1.5*case.beam.cg[axis]+sum(
+            w*p[axis] for w,p in zip(case.beam.lower_rigging,case.beam.points)))
+    case.beam.length=6
+    with pytest.raises(ValueError,match="包络"):
+        case.shares()
+    case.beam.length=12
+    case.lugs=((2,0),(5,0))
+    with pytest.raises(ValueError,match="合成重心"):
+        case.shares()
+    case.lugs=((-4,.1),(5,.1))
+    with pytest.raises(ValueError,match="偏离"):
+        case.shares()
+
+
+def test_four_offset_pins_each_have_a_vertical_sling(data):
+    from liftcalc.drawing.transfer import beam_forces
+
+    pins = [(-4.9,-1.65,-.6), (4.8,-1.7,.75), (3.3,1.7,.25), (-3.75,1.65,-.25)]
+    data["transfer"].update(lugs=[[-5.6,0],[5.6,0]], cg=[1,0,0],
+                            beam=beam_input(points=pins, rise=1.2))
+    case = Transfer.model_validate(data["transfer"])
+    state = case.beam_statics()
+    fig = beam_forces(case, dict(beam=state, shares=case.shares(), loads=case.gross_loads(case.shares())))
+    ropes = [p for p in fig.primitives if isinstance(p, Line) and p.layer == LAYER_RIGGING]
+    dots = [(p.cx,p.cy) for p in fig.primitives if isinstance(p, Circle) and p.filled and p.layer == LAYER_RIGGING]
+    assert len(ropes) == len(dots) == 4
+    assert [(r.x1,r.y1) for r in ropes] == dots
+    assert all(r.x1 == r.x2 and r.y2 > r.y1 for r in ropes)
+    lengths = [p["length"] for p in state["lower"]]
+    assert lengths == pytest.approx([3.3,1.95,2.45,2.95])
+    scale = (ropes[0].y2-ropes[0].y1) / lengths[0]
+    assert [r.y2-r.y1 for r in ropes] == pytest.approx([scale*d for d in lengths])
+
+
+def test_four_lower_pins_require_clear_vertical_lines(data):
+    obj=data["transfer"]
+    obj["beam"]=beam_input()
+    obj["beam"]["points"][0]=[-4,-1.51,.4]
+    with pytest.raises(ValueError,match="包络触及"):
+        Transfer.model_validate(obj).shares()
+    obj["beam"]["points"][0]=[0,0,0]
+    with pytest.raises(ValueError,match="穿过"):
+        Transfer.model_validate(obj).shares()
+    obj["beam"]["points"].pop()
+    with pytest.raises(ValueError):
+        Transfer.model_validate(obj)
+
+
+@pytest.mark.parametrize("rating,category", [(None,"unknown"),(17,"unsafe"),(17.6,None)])
+def test_beam_rating_and_hook_path(data,rating,category):
+    data["transfer"].update(lugs=[[-4,0],[4,0]],beam=beam_input(rating=rating))
+    case=Transfer.model_validate(data["transfer"])
+    result=analyze(case,Repo(ROOT/"data/liftcalc.sqlite"),diagnostics=True)
+    assert result["shares"] == pytest.approx((7/18,11/18))
+    assert result["loads"] == pytest.approx([(w+.3)*1.1+.616 for w in (7,11)])
+    for s in result["segments"]:
+        for i,hook in enumerate(case.hooks):
+            r=math.dist(world(case.pose((s["start"]+s["end"])/2),hook),case.cranes[i].center)
+            assert s["radii"][i][0] <= r+1e-9 and s["radii"][i][1] >= r-1e-9
+        issues=[key for key in ("unknown","unsafe") if any("平衡梁额定" in t for t in s[key])]
+        assert issues == ([category] if category else [])
+
+
+def test_rotating_beam_tip_alone_hits_obstacle(data):
+    d=data["transfer"]
+    d.update(start=(0,0,0),end=(0,0,90),waypoints=[],obstacles=[(5,5,.2)],
+             beam=beam_input(length=15))
+    for c,y in zip(d["cranes"],(-12,12)):
+        c["center"]=(0,y)
+    case=Transfer.model_validate(d)
+    result=analyze(case,Repo(ROOT/"data/liftcalc.sqlite"),diagnostics=True)
+    assert result["clearance"]["lower_m"]==0
+    assert any("平衡梁与障碍物" in reason for s in result["segments"] for reason in s["unsafe"])
+    assert all("吊物与障碍物" not in reason for s in result["segments"] for reason in s["unsafe"])
+    d.update(auto_route=True,obstacles=[(7,0,.2)])
+    failed=DesktopApi(Repo(ROOT/"data/liftcalc.sqlite")).calculate(data)
+    assert failed["status"]=="unplanned" and "平衡梁" in failed["reasons"][0]
+
+
+def test_shared_beam_planner_and_sheets(tmp_path):
+    from liftcalc.data.importer import build_db
+    db=tmp_path/"beam.sqlite"
+    build_db(ROOT/"src/liftcalc/data/pack",db,"test")
+    data=json.loads((ROOT/"cases/rail-transfer-beam.json").read_text("utf8"))
+    api=DesktopApi(Repo(db))
+    result=api.calculate(data)
+    assert result["status"]=="planned" and result["beam"]["status"]=="满足"
+    assert all(not s["unsafe"] and not s["unknown"] for s in result["segments"])
+    assert result["clearance"]["lower_m"] >= data["transfer"]["plan_clearance"]
+    assert [sheet["kind"] for sheet in result["drawings"]]==["statics","trajectory","elevation-a","elevation-b","beam"]
+    assert len(result["beam"]["lower"])==4
+    assert all(f"P{i}" in result["drawings"][-1]["svg"] for i in range(1,5))
+    assert "上吊点 UA 轨迹" in result["drawings"][1]["svg"]
+    assert "共用平衡梁与两级静力分载" in api.report(result["report_id"])
+    for i,d in enumerate(result["drawings"],1):
+        assert f"{i}/5" in d["svg"]
+        fig=api._get(d["id"])[1]
+        captions=[p for p in fig.primitives if isinstance(p,Text) and p.content]
+        assert not any(overlaps(a.bbox(),b.bbox()) for a,b in combinations(captions,2))
+
+
 def test_split_and_transverse_equilibrium(data):
     case = Transfer.model_validate(data["transfer"])
     assert case.shares() == pytest.approx((.4,.6))
@@ -365,6 +588,7 @@ def test_optional_drawing_heights_change_sheets_without_affecting_transfer_check
     sheet = result["drawings"][0]["svg"]
     assert "A 吊钩中心离地高度 5.75 m" in sheet and "B 吊钩中心离地高度 7.00 m" in sheet
     _, _, left, right = result["drawings"]
+    assert "车尾距未核实" in left["svg"] and "车尾距未核实" in right["svg"]
     assert "A 吊钩中心  H=5.75 m" in left["svg"] and "B 吊钩中心" not in left["svg"]
     assert "B 吊钩中心  H=7.00 m" in right["svg"] and "A 吊钩中心" not in right["svg"]
     assert "A 机分担的吊物质量 6.40 t" in left["svg"] and "B 机分担的吊物质量 9.60 t" in right["svg"]
@@ -416,6 +640,8 @@ def test_elevations_project_cargo_end_and_only_one_crane_at_pickup(data, offset)
         assert all(f"吊点 {other}" not in text and f"{other} 机占地" not in text for text in texts)
         assert any("P0 起吊" in text for text in texts)
         assert any(text.startswith(f"起吊工作幅度 R={radius:.2f} m") for text in texts)
+        assert any("车尾距未核实" in t for t in texts)
+        assert not any(t.startswith(("d=", "d≈")) for t in texts)
         assert {"吊索", "起升钢丝绳"} <= texts
         assert not any(isinstance(item, Polyline) and item.layer in (LAYER_TRACE_A,LAYER_TRACE_B)
                        for item in figure.primitives)
@@ -450,6 +676,26 @@ def test_elevations_project_cargo_end_and_only_one_crane_at_pickup(data, offset)
         drum_x, drum_y = pivot_x-radial*MAIN_WINCH[0]*scale, ground+MAIN_WINCH[1]*scale
         assert any(math.hypot((x-drum_x)/(radial*scale),(y-drum_y)/scale) == pytest.approx(MAIN_WINCH_RADIUS)
                    for line in red_lines for x,y in ((line.x1,line.y1),(line.x2,line.y2)))
+
+
+def test_each_carrier_uses_its_own_dimension_chain(data):
+    case = Transfer.model_validate(data["transfer"])
+    pose = case.pose(0)
+    for crane, model, side in zip(case.cranes, ("STC1200T7", "STC2400C8PHEV"), (-1,1)):
+        crane.brand, crane.model = "三一", model
+        crane.center = world(pose, (0, side*10))
+    case.cranes[0].config = "全配重36.2t·支腿全伸·360°·巴西缓速器版"
+    case.cranes[1].config = "全配重71t·支腿全伸7.7×8.3m·360°·配重后移R"
+    for i, rear in enumerate((4.372,4.679)):
+        fig = crane_elevation(case, {"shares":[.4,.6], "loads":[8,12]}, i)
+        texts = [t.content for t in fig.primitives if isinstance(t, Text)]
+        assert f"d={10-case.width/2-rear:.3f} m" in texts
+        assert any(f"车尾距 {rear} m" in t for t in texts)
+    case.cranes[0].model = "unknown"
+    fig = crane_elevation(case, {"shares":[.4,.6], "loads":[8,12]}, 0)
+    texts = [t.content for t in fig.primitives if isinstance(t, Text)]
+    assert any("车尾距未核实" in t for t in texts)
+    assert not any(t.startswith(("d=", "d≈")) for t in texts)
 
 
 def test_clearance_threshold_uses_station_edges(data):

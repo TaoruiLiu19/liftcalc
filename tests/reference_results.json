@@ -1,0 +1,106 @@
+{
+  "single": {
+    "status": "满足",
+    "required": 10.946,
+    "drawing": true,
+    "angle": 56.81299286474249,
+    "scale": 150
+  },
+  "single-spreader": {
+    "status": "满足",
+    "required": 11.826,
+    "drawing": true,
+    "angle": 57.194811977409195,
+    "scale": 150
+  },
+  "rail-transfer-demo": {
+    "status": "planned",
+    "loads": [
+      7.986000000000001,
+      11.506
+    ],
+    "shares": [
+      0.4,
+      0.6
+    ],
+    "clearance": 0.11413305408816941,
+    "poses": 16,
+    "drawings": [
+      "statics",
+      "trajectory",
+      "elevation-a",
+      "elevation-b"
+    ],
+    "booms": [
+      25.98,
+      25.98
+    ],
+    "flags": [
+      "A 机起重性能表负荷率超限",
+      "B 机起重性能表负荷率超限"
+    ],
+    "lower": []
+  },
+  "rail-transfer-independent": {
+    "status": "planned",
+    "loads": [
+      8.059761904761904,
+      12.305238095238096
+    ],
+    "shares": [
+      0.38614974013204095,
+      0.613850259867959
+    ],
+    "clearance": 0.496200804717694,
+    "poses": 15,
+    "drawings": [
+      "statics",
+      "trajectory",
+      "elevation-a",
+      "elevation-b",
+      "beam"
+    ],
+    "booms": [
+      18.7,
+      18.7
+    ],
+    "flags": [],
+    "lower": [
+      29.886933333333335,
+      29.886933333333324,
+      48.566266666666664,
+      48.566266666666664
+    ]
+  },
+  "rail-transfer-beam": {
+    "status": "planned",
+    "loads": [
+      8.858571428571429,
+      12.001428571428571
+    ],
+    "shares": [
+      0.4178981937602627,
+      0.5821018062397373
+    ],
+    "clearance": 0.4584498824729036,
+    "poses": 12,
+    "drawings": [
+      "statics",
+      "trajectory",
+      "elevation-a",
+      "elevation-b",
+      "beam"
+    ],
+    "booms": [
+      32.7,
+      32.7
+    ],
+    "flags": [],
+    "lower": [
+      59.77386666666667,
+      78.4532,
+      78.4532,
+      59.77386666666667
+    ]
+  }
+}

@@ -125,13 +125,28 @@ async function save(id: string) {
       <span v-if="issues.length">{{failures.length}} 处不通过 · {{pending.length}} 处待核</span>
       <span v-else>{{plan.poses.length-1}} 段路径 · {{segments.length}} 个校核区间</span>
     </div>
+    <section v-if="plan.beam" class="metric">
+      <h3>{{plan.beam.bars?'双机独立吊梁':'共用平衡梁'}} · 额定载荷{{plan.beam.status}}</h3>
+      <p>含梁及下索具的静载合计 {{plan.beam.total.toFixed(2)}} t。幅度与轨迹按吊钩投影 UA、UB 校核。</p>
+      <template v-if="plan.beam.bars">
+        <p v-for="bar in plan.beam.bars" :key="bar.name">{{bar.name}}（P{{bar.pins.join('、P')}}）　梁下计算载荷 {{bar.demand.toFixed(3)}} t · 额定 {{bar.rating==null?'未填写':bar.rating+' t'}} · {{bar.status}}。{{bar.angle?'双肢夹角 '+bar.angle+'°，每肢':'单肢'}}静拉力 {{bar.upper_kn.toFixed(2)}} kN（忽略上索自重）。</p>
+      </template>
+      <div class="sling-range"><table><thead><tr><th>下索</th><th>图示长度 / m</th><th>{{plan.beam.bars?'吊物端 / 梁端静拉力':'吊物端静力可行范围'}} / kN</th></tr></thead>
+        <tbody><tr v-for="(p,i) in plan.beam.lower" :key="i"><td>{{p.tag}} P{{i+1}}</td><td>{{p.length.toFixed(3)}}</td><td>{{p.force_kn!=null?p.force_kn.toFixed(2)+' / '+p.top_kn?.toFixed(2):p.min_kn?.toFixed(2)+' ～ '+p.max_kn?.toFixed(2)}}</td></tr></tbody>
+      </table></div>
+      <template v-if="!plan.beam.bars">
+        <p>单根实际索力取决于刚度、长度误差及调平。各索极值不一定同时出现。</p>
+        <p>梁下计算载荷 {{plan.beam.demand?.toFixed(3)}} t · 当前布置额定载荷 {{plan.beam.rating == null?'未填写':plan.beam.rating+' t'}}。</p>
+      </template>
+      <p>按两机同步、梁与吊物水平计算。梁体强度、吊耳、不同步影响及竖向净距另核。</p>
+    </section>
     <div class="metrics">
       <section v-for="(crane,i) in cranes" :key="crane.name" class="metric">
         <h3>{{crane.name}} 机计算总起重量</h3>
         <div class="metric-value">{{plan.loads[i].toFixed(2)}} <small>t</small></div>
         <p>{{plan.configurations[i].brand}} {{plan.configurations[i].model}} · 起重臂长度 {{plan.configurations[i].boom}} m</p>
         <p>起重性能表工况 {{plan.configurations[i].config}}</p>
-        <p>分担的吊物质量 {{(mass * plan.shares[i]).toFixed(2)}} t（{{(plan.shares[i] * 100).toFixed(1)}}%）</p>
+        <p>{{plan.beam?'分担静载（含梁及下索具）':'分担的吊物质量'}} {{((plan.beam?.total ?? mass) * plan.shares[i]).toFixed(2)}} t（{{(plan.shares[i] * 100).toFixed(1)}}%）</p>
         <p>工作幅度上界 {{up(crane.maxRadius)}} m</p>
         <p>涉及表列工况的最高负荷率
           <b :data-status="crane.peakRatio != null && crane.peakRatio > plan.load_limit ? 'fail' : undefined">

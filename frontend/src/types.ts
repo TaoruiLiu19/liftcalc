@@ -1,6 +1,8 @@
 export type CaseAttribution = { project: string; author: string }
 export type MainHook = { mass_t: number; rated_t: number; is_default: number }
 export type Model = {
+  rear_label: string
+  rear_offset_m: number | null
   brand: string
   model: string
   config: string
@@ -33,6 +35,12 @@ export type LoadSummary = {
   lug_inset_m: number
   sling_height_m: number
   sling_height_derived: boolean
+  included_angle_deg: number
+  angle_ok: boolean
+  spreader?: {
+    mass_t:number
+    lower:{index:number; length:number; force_kn:number; min_kn:number; max_kn:number}[]
+  }
   slings: Sling[]
   max_force_t: number
   min_force_t: number
@@ -76,6 +84,7 @@ export type TransferSegment = {
   evidence?: Record<string, TransferEvidence>
 }
 export type TransferScene = {
+  beam?: {corners:number[][]; hooks:number[][]}
   length: number
   width: number
   points: number[][]
@@ -95,7 +104,10 @@ export type TransferResult = {
   poses: number[][]
   stations: {center: number[]; heading: number}[]
   configurations: {brand: string; model: string; config: string; boom: number}[]
-  drawings: { id: string; title: string; kind: 'statics' | 'trajectory' | 'elevation-a' | 'elevation-b'; svg: string }[]
+  drawings: { id: string; title: string; kind: 'statics' | 'trajectory' | 'elevation-a' | 'elevation-b' | 'beam'; svg: string }[]
+  beam?: {total:number; demand?:number; rating?:number|null; status:string;
+    bars?:{name:string;pins:number[];angle:number|null;upper_kn:number;demand:number;rating:number|null;status:string}[]
+    lower:{length:number;min_kn?:number;max_kn?:number;force_kn?:number;top_kn?:number;tag?:string}[]; hooks:number[][]}
   shares: number[]
   loads: number[]
   segments: TransferSegment[]

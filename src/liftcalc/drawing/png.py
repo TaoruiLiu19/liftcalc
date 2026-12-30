@@ -129,7 +129,7 @@ def to_png(figure: Figure, out_path: pathlib.Path, *, px_per_mm: float = PX_PER_
             cx, cy = point(item.cx, item.cy)
             radius = item.r * px_per_mm
             draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius],
-                         outline=color, width=_width(layer, px_per_mm))
+                         fill=color if item.filled else None, outline=color, width=_width(layer, px_per_mm))
         elif isinstance(item, Polyline):
             if len(item.points) < 2:
                 continue
