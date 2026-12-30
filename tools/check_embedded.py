@@ -70,13 +70,13 @@ run().catch(e=>document.body.dataset.test=String(e))
 </script>"""
 
 
-def smoke(panel):
+def smoke(panel, cases=None):
     browser = os.environ.get("LIFTCALC_BROWSER") or shutil.which("chromium") or str(
         Path(os.environ.get("ProgramFiles(x86)", ""))/"Microsoft/Edge/Application/msedge.exe")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         page = Path(tmp)/"index.html"
         shutil.copyfile(panel, page.with_name("hoist-panel.js"))
-        cases = [json.loads((ROOT/f"cases/{name}.json").read_text("utf8")) for name in
+        cases = cases or [json.loads((ROOT/f"cases/{name}.json").read_text("utf8")) for name in
                  ("single","single-spreader","rail-transfer-demo","rail-transfer-beam","rail-transfer-independent")]
         page.write_text(PAGE.replace("__PROJECTS__", json.dumps(cases)), encoding="utf8")
         proc = subprocess.run([browser, "--headless", "--disable-gpu", "--no-first-run",

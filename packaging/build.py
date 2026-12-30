@@ -97,6 +97,7 @@ def run_pyinstaller() -> None:
         "--collect-data", "ezdxf",
         "--collect-data", "docx",
         "--collect-binaries", "clr_loader",
+        *add_data(PKG / "drawing" / "assets", "liftcalc/drawing/assets"),
         *add_data(PKG / "dusk_static", "liftcalc/dusk_static"),
         *add_data(PKG / "data" / "pack", "liftcalc/data/pack"),
         *add_data(PKG / "data" / "schema.sql", "liftcalc/data"),

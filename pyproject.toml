@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 desktop = ["pywebview>=6.2,<7", "pillow>=10", "bottle>=0.13,<1"]
-dev = ["pytest", "hypothesis", "sympy", "docxtpl"]
+dev = ["packaging>=23", "pytest", "hypothesis", "sympy", "docxtpl"]
 
 [project.scripts]
 liftcalc = "liftcalc.cli.main:app"
@@ -34,10 +34,10 @@ where = ["src"]
 liftcalc-desktop = "liftcalc.dusk:main"
 
 [tool.setuptools.package-data]
-liftcalc = ["data/schema.sql", "data/pack/*.csv", "data/pack/*.yaml", "data/pack/crane/*.csv", "dusk_static/*", "dusk_static/assets/*", "dusk_static/.vite/*"]
+liftcalc = ["drawing/assets/*.png", "data/schema.sql", "data/pack/*.csv", "data/pack/*.yaml", "data/pack/crane/*.csv", "dusk_static/*", "dusk_static/assets/*", "dusk_static/.vite/*"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
