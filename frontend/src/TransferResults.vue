@@ -127,6 +127,22 @@ async function save(id: string,fmt='dxf') {
       <span v-if="issues.length">{{failures.length}} 处不通过 · {{pending.length}} 处待核</span>
       <span v-else>{{plan.poses.length-1}} 段路径 · {{segments.length}} 个校核区间</span>
     </div>
+  </template>
+  <template v-else-if="outcome.status==='unplanned'">
+    <div class="decision" data-status="fail"><strong>本次搜索未生成可用轨迹</strong><span>{{outcome.summary}}</span></div>
+  </template>
+    <details v-if="outcome.gear" class="metric gear-check" :open="outcome.gear.rows.some(r=>r.status!=='静力未超限')">
+      <summary>索具静拉力与 SWL · 已选 {{+outcome.gear.mass_kg.toFixed(4)}} kg · {{outcome.gear.rows.filter(r=>r.status==='超限').length}} 件超限 · {{outcome.gear.rows.filter(r=>r.status==='待核').length}} 件待核</summary>
+      <div class="sling-range"><table>
+        <thead><tr><th>索号</th><th>名称及规格</th><th>自重 / kg</th><th>静拉力 / tf</th><th>SWL / t</th><th>对照</th></tr></thead>
+        <tbody><tr v-for="row in outcome.gear.rows" :key="row.slot" :class="{'single-error':row.status==='超限'}">
+          <td>{{row.slot}}</td><td style="white-space:normal;overflow-wrap:anywhere">{{row.name}}</td>
+          <td>{{row.mass_kg??'—'}}</td><td>{{row.demand_t.toFixed(3)}}</td><td>{{row.swl_t??'—'}}</td><td>{{row.status}}</td>
+        </tr></tbody>
+      </table></div>
+      <p>{{scene.beam?'下索取梁端静拉力，共用梁按各根上限。上索':'直吊索'}}按单根静载对照，未计本索自重对其拉力的影响。动载及挂法折减另核。</p>
+    </details>
+  <template v-if="plan">
     <section v-if="plan.beam" class="metric">
       <h3>{{plan.beam.bars?'双机独立吊梁':'共用平衡梁'}} · 额定载荷{{plan.beam.status}}</h3>
       <p>含梁及下索具的静载合计 {{plan.beam.total.toFixed(2)}} t。幅度与轨迹按吊钩投影 UA、UB 校核。</p>
@@ -224,7 +240,7 @@ async function save(id: string,fmt='dxf') {
   </template>
 
   <template v-else-if="outcome.status==='unplanned'">
-    <div class="decision" data-status="fail"><strong>本次搜索未生成可用轨迹</strong><span>{{outcome.summary}}</span></div>
+
     <div class="inspection">
       <section class="route"><h3>起吊与落位</h3><TransferPlot v-bind="scene" site/></section>
       <section v-if="outcome.reasons.length" class="review"><h3>搜索时记录的阻碍</h3>
@@ -268,4 +284,5 @@ h3{font-size:15px;margin:0 0 10px}h4{font-size:14px;margin:0}
 .sheets .trajectory{grid-column:1/-1}.sheets .paper{margin-top:9px;height:auto;aspect-ratio:420/297;padding:2px}
 .sheets .trajectory .paper{aspect-ratio:auto;height:clamp(250px,56vh,740px)}.sheets .sheet-open{display:block}
 @media(max-width:1050px){.inspection{grid-template-columns:1fr}.issues{max-height:330px}}
+.transfer-output .gear-check>summary{font-size:14px;font-weight:600;line-height:1.5}
 </style>

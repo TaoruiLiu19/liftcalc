@@ -639,7 +639,7 @@ def beam_forces(case, result, *, meta=None):
             fig.add(Text(266,y,f"{check['name']}   ·   P{bar.pins[0]}、P{bar.pins[1]}   ·   梁长 {bar.length:g} m   ·   自重 {bar.mass:g} t",height=3.8),
                     Text(266,y-10,f"计算 {check['demand']:.3f} t    /    额定 {rating}    ·    {check['status']}",height=3.8,
                          layer=LAYER_TRACE_CENTER if check['status']=="满足" else LAYER_RIGGING))
-        fig.add(Text(36,46,f"吊物 {case.mass:g} t    ·    下索具合计 {sum(beam.lower_rigging):g} t    ·    吊钩水平间距 {math.dist(*case.hooks):.3f} m",height=3.6),
+        fig.add(Text(36,46,f"吊物 {case.mass:g} t    ·    下索具合计 {sum(case.lower_masses):g} t    ·    吊钩水平间距 {math.dist(*case.hooks):.3f} m",height=3.6),
                 Text(36,35,"两根横梁分别悬吊，梁间无连接。各梁按上吊点和自重位置单独取矩。",height=3.4),
                 Text(36,24,"按水平同步、吊索竖直计算。图示构造与长度仅供核对布置，吊耳、梁体及不同步影响另核。",height=3.3))
         clear_annotation_lines(fig)
@@ -654,7 +654,7 @@ def beam_forces(case, result, *, meta=None):
                 Text(349,y,f"{p['min_kn']:.2f} ～ {p['max_kn']:.2f}",height=3.7))
     rating = f"{beam.rating:g} t" if beam.rating is not None else "未提供"
     fig.add(Line(266,131,401,131,LAYER_THIN),
-            Text(266,124,f"吊物 {case.mass:g} t    ·    梁自重 {beam.mass:g} t    ·    下索具合计 {sum(beam.lower_rigging):g} t",height=3.6),
+            Text(266,124,f"吊物 {case.mass:g} t    ·    梁自重 {beam.mass:g} t    ·    下索具合计 {sum(case.lower_masses):g} t",height=3.6),
             Text(266,112,f"梁框 {beam.length:g} × {beam.width:g} m    ·    上吊点间距 {math.dist(*case.hooks):.3f} m",height=3.6),
             Text(266,100,f"梁下计算载荷 {state['demand']:.3f} t",height=3.6),
             Text(266,88,f"本布置额定载荷 {rating}    ·    {state['status']}",height=4.1,

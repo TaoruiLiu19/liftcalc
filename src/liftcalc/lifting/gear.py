@@ -95,3 +95,25 @@ def check_gear(load, selections):
         pending.append("托底带 B1、B2 的带内张力与承载能力待核。")
     return dict(rows=rows, mass_t=sum(g.mass_kg for g in selections.values())/1000,
                 issues=issues, pending=bool(pending), pending_reason="".join(pending))
+
+
+def transfer_gear_check(case, beam, shares):
+    """Static comparison at each individual leg, independent of route choice."""
+    demands = {}
+    for i, slots in enumerate(case.upper_slots):
+        load = (beam["bars"][i]["upper_kn"]/9.80665 if case.independent
+                else case.suspended_mass*shares[i])
+        for slot in slots:
+            demands[slot] = load
+    if beam:
+        for i, leg in enumerate(beam["lower"], 1):
+            # Independent beams already include the drop assembly at its upper end.
+            demands[f"T{i}"] = (leg["top_kn"]/9.80665 if case.independent
+                                else leg["max_kn"]/9.80665 + leg["rigging"])
+    rows = []
+    for slot, demand in demands.items():
+        item = case.gear.get(slot)
+        values = item.model_dump() if item else dict(name="未选规格", mass_kg=None, swl_t=None)
+        status = "待核" if not item else "超限" if demand > item.swl_t + 1e-9 else "静力未超限"
+        rows.append(dict(slot=slot, **values, demand_t=demand, status=status))
+    return dict(rows=rows, mass_kg=sum(g.mass_kg for g in case.gear.values()))

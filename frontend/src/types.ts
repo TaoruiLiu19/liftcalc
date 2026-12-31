@@ -102,6 +102,7 @@ export type TransferScene = {
   provisional: boolean
 }
 export type TransferResult = {
+  gear?:{mass_kg:number;rows:{slot:string;name:string;mass_kg:number|null;swl_t:number|null;demand_t:number;status:string}[]}
   status: 'planned'
   report_id: string
   clearance: { lower_m: number; pair: string; leg: number; start: number; end: number }
@@ -118,7 +119,7 @@ export type TransferResult = {
   loads: number[]
   segments: TransferSegment[]
 }
-export type TransferOutcome = TransferResult | { status: 'unplanned'; report_id: string; summary: string; reasons: string[] }
+export type TransferOutcome = TransferResult | { status: 'unplanned'; gear?:TransferResult['gear']; report_id: string; summary: string; reasons: string[] }
 export interface Api {
   gear_catalogue?(entries?:GearEntry[]):Promise<GearEntry[]>
   calculate(input: { kind: 'rail.transfer'; meta?: CaseAttribution; transfer: unknown }): Promise<TransferOutcome>

@@ -8,10 +8,15 @@ import type { CaseAttribution, Model, TransferOutcome, TransferScene } from './t
 import TransferPlot from './TransferPlot.vue'
 import TransferResults from './TransferResults.vue'
 import NumberEntry from './NumberEntry.vue'
+import GearPicker from './GearPicker.vue'
+import type {Gear} from './types'
+import {transferGroups, selectedPieces, groupMass} from './transferGear'
 
 const props = defineProps<{models: Model[]; attribution: CaseAttribution}>()
 const form = reactive({
   mode:'independent', pairing:0,
+  gear:{} as Record<string,Gear>,
+  gearExtra:{lower:[0,0,0,0],upper:[0,0]},
   bars:[0,1].map(()=>({length:3.8,width:.32,mass:null as number|null,rating:null as number|null,upper_offset:0,cg_offset:0,twin:false,upper_span:2.6,included_deg:60})),
   beam:{length:12, width:3.8, mass:null as number|null, center:[0,0], cg:[0,0],
     points:[] as number[][], lower_rigging:[0,0,0,0], rating:null as number|null, rise:1,
@@ -52,6 +57,15 @@ import {pairings} from './project'
 const bars = computed(()=>form.bars.map((bar,i)=>({
   ...bar,upper_span:bar.twin?bar.upper_span:0, pins:pairings[form.pairing].slice(i*2,i*2+2),rating:bar.rating || null
 })))
+const gearGroups=computed(()=>transferGroups(form.mode,bars.value))
+const pieces=computed(()=>selectedPieces(gearGroups.value,form.gear))
+const upperUsed=(i:number)=>gearGroups.value[i].ids.some(id=>!!pieces.value[id])
+const lowerUsed=(i:number)=>!!pieces.value['T'+(i+1)]
+// A selected piece supersedes the old bulk value. Only separate supplements
+// go into the raw mass fields; the engine adds each snapshot once.
+const lowerOther=computed(()=>form.beam.lower_rigging.map((value,i)=>lowerUsed(i)?form.gearExtra.lower[i]:value))
+const lowerMass=computed(()=>lowerOther.value.map((v,i)=>v==null?v:v+groupMass(['T'+(i+1)],pieces.value)))
+const upperOther=(i:number)=>upperUsed(i)?form.gearExtra.upper[i]:form.cranes[i].rigging
 const layout = computed(()=>{
   if(!independent.value || form.beam.points.length!==4) return []
   return bars.value.map(bar=>{
@@ -78,8 +92,8 @@ watch(()=>form.mode,()=>{
 const combined = computed(()=>{
   const b=form.beam
   const bodies=independent.value?layout.value:[b]
-  const total=form.mass+bodies.reduce((s,v)=>s+Number(v.mass),0)+b.lower_rigging.reduce((a,v)=>a+Number(v),0)
-  const g=[0,1].map(j=>(form.mass*form.cg[j]+bodies.reduce((s,v)=>s+Number(v.mass)*v.cg[j],0)+b.points.reduce((s,p,i)=>s+p[j]*b.lower_rigging[i],0))/total)
+  const total=form.mass+bodies.reduce((s,v)=>s+Number(v.mass),0)+lowerMass.value.reduce((a,v)=>a+Number(v),0)
+  const g=[0,1].map(j=>(form.mass*form.cg[j]+bodies.reduce((s,v)=>s+Number(v.mass)*v.cg[j],0)+b.points.reduce((s,p,i)=>s+p[j]*lowerMass.value[i],0))/total)
   return {total,g}
 })
 const upperPoints=computed(()=>independent.value?layout.value.map(bar=>bar.hook):form.upper.map(([x,y])=>[x,form.alignUpper?combined.value.g[1]:y]))
@@ -161,7 +175,8 @@ function beamSplit() {
       return Math.min(...p)>Math.max(...q)+1e-9||Math.min(...q)>Math.max(...p)+1e-9
     })))return {error:'两根独立吊梁接触或相交，请核实吊点配对与梁尺寸。'}
   }else if (!b.mass || ![b.length,b.width,b.mass].every(n=>Number.isFinite(n)&&n>0)) return {error:'请填写平衡梁长度、宽度和自重。'}
-  if (![...(independent.value?[]:[...b.cg,...b.center]),...b.lower_rigging,...form.cg,...upperPoints.value.flat(),...b.points.flat()].every(Number.isFinite))
+  if (!lowerOther.value.every(v=>Number.isFinite(v)&&v>=0))return {error:'请核对下索及附件质量，数值不得为空或小于零。'}
+  if (![...(independent.value?[]:[...b.cg,...b.center]),...lowerMass.value,...form.cg,...upperPoints.value.flat(),...b.points.flat()].every(Number.isFinite))
     return {error:'请填写完整的坐标和下索具质量。'}
   if (Math.abs(form.cg[0])>form.length/2 || Math.abs(form.cg[1])>form.width/2 || Math.abs(form.cg[2])>=form.height/2)
     return {error:'请将重心设在吊物内。'}
@@ -200,7 +215,7 @@ function beamSplit() {
     const support=total*shares[i],mass=Number(bar.mass)
     const right=(support*(bar.span/2+bar.upper_offset)-mass*(bar.span/2+bar.cg_offset))/bar.span
     const loads=[support-mass-right,right]
-    for(const [j,n] of bar.pins.entries())if(loads[j]-b.lower_rigging[n-1]<=1e-9)
+    for(const [j,n] of bar.pins.entries())if(loads[j]-lowerMass.value[n-1]<=1e-9)
       return {error:'AB'[i]+' 吊梁 P'+n+' 下索无法保持受拉，请核对上吊点、配对及重心。'}
   }
   return {shares,total}
@@ -281,27 +296,27 @@ async function calculate() {
   busy.value=true; error.value=''
   try {
     if(split.value.error)throw Error(split.value.error)
-    const cranes=form.cranes.map(({modelKey,config,center,heading,sling_height,...c})=>{
+    const cranes=form.cranes.map(({modelKey,config,center,heading,sling_height,...c},i)=>{
       const m=modelChoices.value.find(group => group.key === modelKey)
       if (!m) throw new Error('请选择两台起重机的机型。')
-      return {...c,...(typeof sling_height==='number'?{sling_height}:{}), ...(form.auto_stations?{}:{center,heading}),
+      return {...c,rigging:upperOther(i),...(typeof sling_height==='number'?{sling_height}:{}), ...(form.auto_stations?{}:{center,heading}),
         radius_limit:c.radius_limit || null,model:m.model,brand:m.brand,config:config || null}
     })
-    const {bottom,mode,beam,upper,alignUpper,bars:rawBars,pairing,lugs,...inputs}=form
-    const {points,lower_rigging,rise,envelope_radius_mm}=beam
-    const common={points,lower_rigging,rise,envelope_radius_mm:envelope_radius_mm || null}
+    const {bottom,mode,beam,upper,alignUpper,bars:rawBars,pairing,lugs,gear,gearExtra,...inputs}=form
+    const {points,rise,envelope_radius_mm}=beam
+    const common={points,lower_rigging:lowerOther.value,rise,envelope_radius_mm:envelope_radius_mm || null}
     const rig=independent.value?{beam:{...common,bars:bars.value.map(({twin,included_deg,...b})=>twin?{...b,included_deg}:b)}}:
       useBeam.value?{lugs:upperPoints.value,beam:{...beam,...common,rating:beam.rating || null}}:{lugs}
     const data=await hostBridge.api.calculate({kind:'rail.transfer', meta: {...props.attribution},
-      transfer:{...inputs,...rig,
+      transfer:{...inputs,...rig,...(Object.keys(pieces.value).length?{gear:pieces.value}:{}),
         ...(typeof bottom==='number'?{bottom}:{}),cranes}})
     if(id===revision){result.value=data;goto(4)}
   } catch(e){if(id===revision) error.value=String(e)}
   finally {busy.value=false}
 }
 const sizeFields = {length:'长 / m', width:'宽 / m', height:'高 / m', mass:'质量 / t'} as const
-const craneFields=['boom_buffer','hook','hook_rating','rigging'] as const
-const craneLabels=['起重臂水平投影包络半宽 / m','主吊钩组质量 / t','主吊钩组额定起重量 / t','本侧吊具及索具质量 / t']
+const craneFields=['boom_buffer','hook','hook_rating'] as const
+const craneLabels=['起重臂水平投影包络半宽 / m','主吊钩组质量 / t','主吊钩组额定起重量 / t']
 </script>
 <template>
 <main class="transfer"><div class="workflow">
@@ -395,14 +410,25 @@ const craneLabels=['起重臂水平投影包络半宽 / m','主吊钩组质量 /
             </template>
           </div>
           </template>
-          <h3>四根下索</h3>
           <div class="four">
-            <NumberEntry v-for="(_,i) in form.beam.lower_rigging" :key="i" v-model="form.beam.lower_rigging[i]"
-              :label="'P'+(i+1)+' 下索具质量 / t'" :min="0" :attempted="attempted"/>
             <NumberEntry v-model="form.beam.envelope_radius_mm" label="下索及附件包络半径 / mm（选填）" optional :min=".000001" :attempted="attempted"/>
           </div>
           <p class="muted">请核对实梁连接孔位和本布置额定载荷。未填额定载荷或侧吊未填附件包络半径时标为待核。梁体强度、吊耳、稳定性和不同步影响另核。</p>
         </section>
+        <GearPicker v-model="form.gear" :groups="gearGroups">
+          <p class="muted">每件选配值替代该位置原填质量，取消选配后恢复。{{useBeam?'下索 T1～T4 对应 P1～P4，计入两机分载。上索':'直吊索'}}计入各机总起重量，其他质量在各机工况中补填。</p>
+          <details v-if="useBeam" :open="attempted&&lowerOther.some(v=>!Number.isFinite(v)||v<0)">
+            <summary>下索及附件 · 合计 {{+(lowerMass.reduce((s,v)=>s+Number(v),0)*1000).toFixed(4)}} kg</summary>
+            <div class="four">
+              <template v-for="(_,i) in form.beam.lower_rigging" :key="i">
+                <NumberEntry v-if="lowerUsed(i)" v-model="form.gearExtra.lower[i]"
+                  :label="'P'+(i+1)+' 另加附件 / t'" :min="0" :attempted="attempted"/>
+                <NumberEntry v-else v-model="form.beam.lower_rigging[i]"
+                  :label="'P'+(i+1)+' 下索具质量 / t'" :min="0" :attempted="attempted"/>
+              </template>
+            </div>
+          </details>
+        </GearPicker>
       </template>
       <template v-if="step===1 || step===2">
         <section class="block"><h3>机型与工况</h3>
@@ -440,8 +466,15 @@ const craneLabels=['起重臂水平投影包络半宽 / m','主吊钩组质量 /
             </section></div>
           <section class="block"><h3>作业范围与吊索具</h3><div class="pair">
             <NumberEntry v-model="crane.radius_limit" label="允许最大工作幅度 / m（选填）" :min=".000001" optional :attempted="attempted"/>
-            <NumberEntry v-for="(key,k) in craneFields" :key="key" v-model="crane[key]" :label="useBeam && key==='rigging'?'本机梁上索具质量 / t':craneLabels[k]" :min="key==='rigging'?0:.000001" :attempted="attempted"/>
-          </div></section>
+            <NumberEntry v-for="(key,k) in craneFields" :key="key" v-model="crane[key]" :label="craneLabels[k]" :min=".000001" :attempted="attempted"/>
+          </div>
+          <GearPicker v-model="form.gear" :groups="[gearGroups[step-1]]">
+            <NumberEntry v-if="upperUsed(step-1)" v-model="form.gearExtra.upper[step-1]"
+              label="本机另加未选件及附件 / t" :min="0" :attempted="attempted"/>
+            <NumberEntry v-else v-model="crane.rigging"
+              :label="useBeam?'本机梁上索具质量 / t':'本侧吊具及索具质量 / t'" :min="0" :attempted="attempted"/>
+            <p class="muted">{{upperUsed(step-1)?'已替代原填质量。':'可直接填总质量，或逐件选配。'}}本机{{useBeam?'梁上':''}}索具合计 {{+((Number(upperOther(step-1))+groupMass(gearGroups[step-1].ids,pieces))*1000).toFixed(4)}} kg</p>
+          </GearPicker></section>
         </div>
       </template>
       <template v-if="step===3">

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from liftcalc.crane.capability import DUAL_LIMIT
 from liftcalc.crane.chart import chart_interval
+from liftcalc.lifting.gear import Gear, transfer_gear_check
 from liftcalc.lifting.load_geometry import LoadShape, Spreader, vertical_reaction_bounds
 from liftcalc.core.errors import InfeasibleSectionError
 
@@ -137,6 +138,9 @@ class Transfer(Inputs):
     cg: tuple[float, float, float]
     lugs: tuple[XY, XY] | None = None
     beam: BalanceBeam | IndependentBeams | None = None
+    gear: dict[str, Gear] = Field(default_factory=dict, description=(
+        "单件索具。直吊 SA/SB，梁上 UA/UB 或双肢 UA1/UA2、UB1/UB2，梁下 T1～T4。"
+        "cranes.rigging 及 beam.lower_rigging 另计未选件和附件。"))
     cranes: tuple[Crane, Crane]
     start: tuple[float, float, float]
     end: tuple[float, float, float]
@@ -164,11 +168,41 @@ class Transfer(Inputs):
 
     @model_validator(mode="after")
     def check_lugs(self):
+        if self.gear:
+            valid = {slot for group in self.upper_slots for slot in group}
+            if self.beam:
+                valid.update(("T1","T2","T3","T4"))
+            if extra := self.gear.keys() - valid:
+                raise ValueError("索具与双机挂法不符，请核对 " + "、".join(sorted(extra)))
         if self.independent and self.lugs is not None:
             raise ValueError("独立吊梁的上吊点由配对及梁上偏距确定，请勿重复指定。")
         if not self.independent and self.lugs is None:
             raise ValueError("请填写两处吊点。")
         return self
+
+    @property
+    def upper_slots(self):
+        if not self.beam:
+            return (("SA",), ("SB",))
+        return tuple((f"U{tag}1", f"U{tag}2") if self.independent and self.beam.bars[i].upper_span
+                     else (f"U{tag}",) for i,tag in enumerate("AB"))
+
+    @property
+    def upper_masses(self):
+        if not self.gear:
+            return tuple(c.rigging for c in self.cranes)
+        return tuple(c.rigging + sum(self.gear[k].mass_kg for k in slots if k in self.gear)/1000
+                     for c,slots in zip(self.cranes,self.upper_slots))
+
+    @property
+    def lower_masses(self):
+        if not self.beam:
+            return ()
+        raw = self.beam.lower_rigging
+        if not self.gear:
+            return raw
+        return tuple(m + (self.gear[key].mass_kg/1000 if key in self.gear else 0)
+                     for key,m in zip(("T1","T2","T3","T4"),raw))
 
     def cargo_shares(self):
         a, b = self.lugs
@@ -192,7 +226,7 @@ class Transfer(Inputs):
         total = self.suspended_mass
         centers = [world(box.pose, (bar.cg_offset, 0)) for bar,box in zip(rig.bars, rig.boxes())]
         g = tuple((self.mass*self.cg[i] + sum(bar.mass*p[i] for bar,p in zip(rig.bars, centers))
-                   + sum(r*p[i] for r,p in zip(rig.lower_rigging, rig.points))) / total for i in (0,1))
+                   + sum(r*p[i] for r,p in zip(self.lower_masses, rig.points))) / total for i in (0,1))
         hooks = self.hooks
         shares = self.upper_shares(g, hooks)
         lower = [None]*4
@@ -205,7 +239,7 @@ class Transfer(Inputs):
             load = support-bar.mass
             second = (support*(span/2+bar.upper_offset)-bar.mass*(span/2+bar.cg_offset))/span
             for i, reaction in ((a,load-second), (b,second)):
-                r = rig.lower_rigging[i]
+                r = self.lower_masses[i]
                 if reaction-r <= 1e-9:
                     raise ValueError(f"{tag} 吊梁 P{i+1} 下索无法保持受拉，请核对上吊点、配对及重心。")
                 p = rig.points[i]
@@ -255,12 +289,12 @@ class Transfer(Inputs):
         # 两机静力分载只依赖合力与合力矩，不以四根下索等分为前提。
         total = self.suspended_mass
         g = tuple((self.mass*self.cg[i] + beam.mass*beam.cg[i] +
-                   sum(r*p[i] for r,p in zip(beam.lower_rigging,beam.points))) / total for i in (0,1))
+                   sum(r*p[i] for r,p in zip(self.lower_masses,beam.points))) / total for i in (0,1))
         shares = self.upper_shares(g, self.hooks)
-        demand = (self.mass+sum(beam.lower_rigging))*self.factor
+        demand = (self.mass+sum(self.lower_masses))*self.factor
         lower = [dict(point=p, length=beam.rise+self.height/2-p[2],
                       min_kn=lo*self.mass*9.80665, max_kn=hi*self.mass*9.80665,
-                      rigging=r) for p,(lo,hi),r in zip(beam.points,bounds,beam.lower_rigging)]
+                      rigging=r) for p,(lo,hi),r in zip(beam.points,bounds,self.lower_masses)]
         return dict(lower=lower, total=total, resultant=g, shares=shares,
                     demand=demand, rating=beam.rating, hooks=self.hooks,
                     side_pending=shape.min_side_offset_mm() is not None and beam.envelope_radius_mm is None,
@@ -272,11 +306,12 @@ class Transfer(Inputs):
 
     @property
     def suspended_mass(self):
-        return self.mass + self.beam.mass + sum(self.beam.lower_rigging) if self.beam else self.mass
+        return self.mass + self.beam.mass + sum(self.lower_masses) if self.beam else self.mass
 
     def gross_loads(self, shares):
-        return [(self.suspended_mass*share + c.rigging)*self.factor + c.hook
-                for c, share in zip(self.cranes, shares)]
+        total = self.suspended_mass
+        return [(total*share + rigging)*self.factor + c.hook
+                for c, share, rigging in zip(self.cranes, shares, self.upper_masses)]
 
     @property
     def hooks(self):
@@ -845,6 +880,19 @@ def assess_route(case, repo, chart_cache, options, *, diagnostics=False, geometr
                 seg["unknown" if missing else "unsafe"].append(reason)
                 if diagnostics:
                     seg.setdefault("evidence", {})[reason] = dict(text=text, progress=None)
+    if case.gear and not require_clearance:
+        result["gear"] = transfer_gear_check(case, beam, shares)
+        for row in result["gear"]["rows"]:
+            if row["status"] == "静力未超限":
+                continue
+            missing = row["status"] == "待核"
+            reason = row["slot"] + (" 未选索具，SWL 待核" if missing else " 索具 SWL 超限")
+            detail = ("请从索具库选择或手填单件参数。" if missing else
+                      f"{row['name']} 静拉力取值 {row['demand_t']:.3f} tf，超过 SWL {row['swl_t']:g} t。")
+            for seg in segments:
+                seg["unknown" if missing else "unsafe"].append(reason)
+                if diagnostics:
+                    seg.setdefault("evidence", {})[reason] = dict(text=detail, progress=None)
     return case.model_copy(update={"cranes": tuple(cranes)}), result
 
 
@@ -1215,6 +1263,6 @@ def plan_transfer(case, repo, *, diagnostics=False):
         raise TransferSearchError(tuple(rejected.values()) or ("本次搜索没有生成可校核的路径候选。",))
     _, path, result, geometry = best
     path, result = improve_clearance(path, result, repo, chart_cache, geometry=geometry)
-    if diagnostics or case.beam:
+    if diagnostics or case.beam or case.gear:
         result = analyze(path, repo, chart_cache=chart_cache, diagnostics=diagnostics, geometry=geometry)
     return path, result

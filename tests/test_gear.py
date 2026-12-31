@@ -92,7 +92,10 @@ def test_layout_and_reports(repo,kind,count,basket,direction):
     else:
         assert "balance_issue" not in summary
         assert summary["gear"]["rows"][0]["demand_t"]>0
-    assert "测试钢丝绳" in api.report(out["id"])
+    report=api.report(out["id"])
+    assert "测试钢丝绳" in report
+    assert "下段高度（货物顶面至梁下挂点）" in report
+    assert "上段高度（梁上吊点至钩心）" in report
 
 
 def test_direct_swl(repo):
@@ -175,3 +178,74 @@ def test_transverse_frame_checks_both_cargo_axes(repo):
         case["load"]["spreader"]["layout"][dim]=value
         with pytest.raises(InputError,match="框架梁外形"):
             run_case(case,repo)
+
+
+def transfer_case(name):
+    case=json.loads((ROOT/f"cases/rail-transfer-{name}.json").read_text("utf8"))
+    t=case["transfer"]
+    t["auto_stations"]=t["auto_route"]=False
+    for i,c in enumerate(t["cranes"]):
+        c["center"]=[0,(-1 if i==0 else 1)*8]
+    return case
+
+
+@pytest.mark.parametrize("name,upper",[("demo",("SA","SB")),("beam",("UA","UB")),
+                                        ("independent",("UA1","UA2","UB1","UB2"))])
+def test_transfer_gear_mass_and_swl(repo,name,upper):
+    from liftcalc.crane.transfer import Transfer
+    raw=transfer_case(name)
+    t=raw["transfer"]
+    baseline=Transfer.model_validate(t)
+    keys=list(upper)+(["T1","T2","T3","T4"] if baseline.beam else [])
+    t["gear"]={k:ITEM for k in keys}
+    t["gear"][keys[-1]]=dict(ITEM,swl_t=.1)
+    case=Transfer.model_validate(t)
+    assert case.suspended_mass==pytest.approx(baseline.suspended_mass+(.1 if case.beam else 0))
+    assert case.upper_masses==pytest.approx([m+.025*len(upper)/2 for m in baseline.upper_masses])
+    if case.beam:
+        assert case.lower_masses==pytest.approx([.075]*4)
+    assert sum(case.gross_loads(case.shares()))==pytest.approx(
+        sum(baseline.gross_loads(baseline.shares()))+.025*len(keys)*case.factor)
+    api=LiftApi(repo)
+    result=api.calculate(raw)
+    rows={r["slot"]:r for r in result["gear"]["rows"]}
+    assert set(rows)==set(keys)
+    assert result["gear"]["mass_kg"]==25*len(keys)
+    assert rows[keys[-1]]["status"]=="超限"
+    assert all(any(keys[-1]+" 索具 SWL 超限" in m for m in s["unsafe"]) for s in result["segments"])
+    if case.independent:
+        assert rows["UA2"]["demand_t"]==pytest.approx(result["beam"]["bars"][0]["upper_kn"]/9.80665)
+        assert rows["T4"]["demand_t"]==pytest.approx(result["beam"]["lower"][3]["top_kn"]/9.80665)
+    elif case.beam:
+        assert rows["T4"]["demand_t"]==pytest.approx(result["beam"]["lower"][3]["max_kn"]/9.80665+.075)
+    else:
+        assert rows["SA"]["demand_t"]==pytest.approx(6.4)
+    html=api.report(result["report_id"])
+    assert ITEM["name"] in html and "索具 SWL 超限" in html
+
+
+def test_transfer_incomplete_and_wrong_slots(repo):
+    from liftcalc.crane.transfer import Transfer
+    raw=transfer_case("independent")
+    t=raw["transfer"]
+    t["beam"]["bars"][0]["upper_span"]=0
+    t["gear"]={"UA1":ITEM}
+    with pytest.raises(ValidationError,match="UA1"):
+        Transfer.model_validate(t)
+    t["gear"]={"UA":ITEM}
+    result=LiftApi(repo).calculate(raw)
+    assert len(result["gear"]["rows"])==7
+    assert all(any("UB1 未选" in m for m in s["unknown"]) for s in result["segments"])
+    assert result["gear"]["rows"][0]["demand_t"]==pytest.approx(result["beam"]["bars"][0]["support"])
+
+
+def test_transfer_gear_survives_no_route(repo):
+    raw=transfer_case("demo")
+    t=raw["transfer"]
+    t.update(auto_stations=True,auto_route=True,obstacles=[[*t["start"][:2],1]],
+             gear={"SA":dict(ITEM,swl_t=1)})
+    api=LiftApi(repo)
+    result=api.calculate(raw)
+    assert result["status"]=="unplanned"
+    assert result["gear"]["rows"][0]["status"]=="超限"
+    assert ITEM["name"] in api.report(result["report_id"])

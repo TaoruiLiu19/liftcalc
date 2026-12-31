@@ -113,6 +113,11 @@ class LiftApi:
             except (TransferSearchError, RouteTooLong) as exc:
                 result = {"status": "unplanned", "report_id": report_id, "summary": str(exc),
                           "reasons": list(exc.reasons) if isinstance(exc, TransferSearchError) else []}
+                if inputs.gear:
+                    from liftcalc.lifting.gear import transfer_gear_check
+                    beam = inputs.beam_statics() if inputs.beam else None
+                    result["gear"] = transfer_gear_check(
+                        inputs, beam, beam["shares"] if beam else inputs.shares())
                 report = transfer_report(inputs, result, (), meta.model_dump())
                 with self._lock:
                     self._transfer_sheets = {}

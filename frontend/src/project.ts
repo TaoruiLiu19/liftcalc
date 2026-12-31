@@ -59,6 +59,12 @@ function transferDraft(t:Json){
       draft.lugs=[[null,null],[null,null]]
     }
   }
+  if(t.gear){
+    draft.gearExtra={
+      lower: draft.beam?.lower_rigging.map((v:number,i:number)=>t.gear['T'+(i+1)]?v:0)??[0,0,0,0],
+      upper: draft.cranes.map((c:Json,i:number)=>Object.keys(t.gear).some(id=>id[1]==='AB'[i])?c.rigging:0),
+    }
+  }
   validateDual(draft)
   return draft
 }

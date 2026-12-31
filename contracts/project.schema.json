@@ -1307,6 +1307,14 @@
           "default": null,
           "title": "Beam"
         },
+        "gear": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Gear"
+          },
+          "description": "单件索具。直吊 SA/SB，梁上 UA/UB 或双肢 UA1/UA2、UB1/UB2，梁下 T1～T4。cranes.rigging 及 beam.lower_rigging 另计未选件和附件。",
+          "title": "Gear",
+          "type": "object"
+        },
         "cranes": {
           "maxItems": 2,
           "minItems": 2,
