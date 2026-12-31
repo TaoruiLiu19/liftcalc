@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useHost } from "./host"
+const hostBridge = useHost()
 import { onMounted, ref, watch } from 'vue'
 import type { AcApDocManager } from '@mlightcad/cad-simple-viewer'
 import type { Snapshot } from './types'
@@ -43,7 +45,7 @@ async function open(source: File | Snapshot) {
       bytes = await source.arrayBuffer()
       filename = source.name
     } else {
-      const encoded = await window.pywebview!.api.dxf(source.id)
+      const encoded = await hostBridge.api.dxf!(source.id)
       bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)).buffer
       filename = source.cap.model + '-立面.dxf'
       owned = source.id

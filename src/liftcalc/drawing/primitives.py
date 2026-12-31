@@ -87,6 +87,7 @@ class Circle:
     cy: float
     r: float
     layer: str = LAYER_OUTLINE
+    filled: bool = False
 
 
 @dataclass(frozen=True)

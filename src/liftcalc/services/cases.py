@@ -6,6 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from liftcalc.lifting.gear import BeamLayout, Gear
+from liftcalc.lifting.review import Review
+
 
 class Units(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -254,6 +257,25 @@ class LoadCgModel(BaseModel):
     z: float = 0.0
 
 
+class SpreaderPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    x: float
+    y: float
+    z: float
+
+
+class SpreaderModel(BaseModel):
+    layout: BeamLayout | None = None
+    upper_span_m: float | None = Field(default=None, gt=0)
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    mass_t: float = Field(gt=0)
+    rise_m: float = Field(gt=0)
+    envelope_radius_mm: float | None = Field(default=None, gt=0)
+    points: list[SpreaderPoint] = Field(min_length=4, max_length=4)
+
+
 class LoadModel(BaseModel):
     """吊物真实尺寸与吊点/吊索参数（m）。"""
 
@@ -265,6 +287,10 @@ class LoadModel(BaseModel):
     cg: LoadCgModel = Field(default_factory=LoadCgModel)
     lug_inset_m: float = Field(default=0.0, ge=0)
     sling_height_m: float | None = Field(default=None, gt=0)
+    spreader: SpreaderModel | None = None
+    gear: dict[str, Gear] = Field(default_factory=dict, max_length=10)
+    equal_legs: bool = False
+    leg_length_m: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class DualLiftModel(BaseModel):
@@ -285,6 +311,8 @@ class CapabilityCase(CaseEnvelope):
     kind: Literal["crane.capability"]
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     target_radius: float | None = Field(default=None, gt=0)
+    # 旧算例未提供字段时沿用原厂数据。显式留空或非正值关闭间距标注。
+    rear_offset_m: float | Literal["auto", ""] | None = "auto"
     config: str | None = None
     mode: Literal["single", "dual"] = "single"
     payload: float
@@ -300,6 +328,7 @@ class CapabilityCase(CaseEnvelope):
     required_lift_height: float | None = Field(default=None, ge=0)
     # 吊物三维尺寸与重心；给了 load 才会据此推算所需起升高度
     load: LoadModel | None = None
+    review: Review | None = None
     dual: DualLiftModel | None = None
     # 以下三项是 load 缺省时的兼容字段，只影响立面图的示意尺寸
     load_width_m: float = Field(default=3.2, gt=0)

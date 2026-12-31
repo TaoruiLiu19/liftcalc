@@ -184,12 +184,13 @@ def build_db(pack_dir: Path, out_path: Path, data_version: str) -> BuildStats:
                     by_boom.setdefault((row.config, row.boom_len), []).append(row)
                 for config_label, boom_len in sorted(by_boom, key=lambda key: (key[0], key[1])):
                     cursor = conn.execute(
-                        "INSERT INTO crane_config (model_id, name, boom_len, counterweight) VALUES (?,?,?,?)",
+                        "INSERT INTO crane_config (model_id, name, boom_len, counterweight, chart_note) VALUES (?,?,?,?,?)",
                         (
                             model_id,
                             (f"{config_label}·主臂{boom_len:g}m" if config_label else f"主臂{boom_len:g}m"),
                             boom_len,
                             _config_counterweight(config_label, _num(meta_row.get("counterweight_t"))),
+                            "。".join(dict.fromkeys(r.note for r in by_boom[config_label, boom_len] if r.note)),
                         ),
                     )
                     config_id = int(cursor.lastrowid or 0)

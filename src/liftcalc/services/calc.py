@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -16,6 +17,7 @@ from liftcalc.core.units import Q, to_quantity
 from liftcalc.core.version import digest, engine_version
 from liftcalc.crane import capability as crane_capability
 from liftcalc.crane import select as crane_select
+from liftcalc.crane.chart import select_chart
 from liftcalc.crane.select import OutriggerLayout
 from liftcalc.data.repo import Repo
 from liftcalc.fea import frame2d
@@ -791,6 +793,9 @@ def _frame_case(case: FrameCase) -> ComputationResult:
 def _load_shape(case: CapabilityCase) -> load_geometry.LoadShape:
     """吊物几何：给了 load 用三维尺寸与重心，否则退回旧的两维示意字段。"""
     if case.load is not None:
+        beam = case.load.spreader
+        if beam and case.mode != "single":
+            raise InputError("吊梁仅适用于单机吊装")
         return load_geometry.LoadShape(
             length=case.load.length_m,
             width=case.load.width_m,
@@ -800,6 +805,9 @@ def _load_shape(case: CapabilityCase) -> load_geometry.LoadShape:
             cg_z=case.load.cg.z,
             lug_inset=case.load.lug_inset_m,
             sling_height=case.load.sling_height_m,
+            spreader=load_geometry.Spreader(
+                beam.mass_t, beam.rise_m, tuple((p.x, p.y, p.z) for p in beam.points), beam.envelope_radius_mm
+            ) if beam else None,
         )
     return load_geometry.LoadShape(
         length=case.load_width_m,
@@ -813,11 +821,50 @@ def _load_summary(case: CapabilityCase) -> dict[str, Any]:
     """吊物与重心：几何、四索夹角/索力、所需吊钩中心离地高度。"""
     shape = _load_shape(case)
     shape.validate()
+    from liftcalc.lifting.suspension import equal_legs, twin_upper
+    equal = case.load and case.load.equal_legs
+    length = case.load and case.load.leg_length_m
+    span = case.load and case.load.spreader and case.load.spreader.upper_span_m
+    if (equal and shape.spreader) or (length and (not equal or shape.sling_height)) or (
+            (equal or span) and (case.mode != "single" or case.required_lift_height is not None)):
+        raise InputError("等长直接吊装和两上索吊梁仅用于单机，索长与参考高度不能重复指定")
+    if equal:
+        if case.payload <= 0 or not all(math.isfinite(x) for x in (shape.cg_x, shape.cg_y, shape.cg_z)):
+            raise InputError("请核对吊物质量与重心")
+        return dict(length_m=shape.length, width_m=shape.width, height_m=shape.height,
+                    clearance_m=case.clearance_m, weight_t=case.payload, lug_inset_m=shape.lug_inset,
+                    cg=dict(x=shape.cg_x,y=shape.cg_y,z=shape.cg_z),height_source="平衡姿态",
+                    **equal_legs(shape,case.payload,case.clearance_m,length))
     slings = load_geometry.sling_report(shape, case.payload)
     derived_height = load_geometry.required_lift_height(shape, case.clearance_m)
     explicit_height = case.required_lift_height
+    if shape.spreader and explicit_height is not None and explicit_height < derived_height - 1e-9:
+        raise InputError("指定钩高不足以容纳吊物、吊梁和上索")
     hook_height = derived_height if explicit_height is None else float(explicit_height)
-    return {
+    beam = shape.spreader
+    extras = {}
+    if case.mode == "single":
+        extras = {
+            "included_angle_deg": slings.included_angle_deg,
+            "governing_pair": list(slings.governing_pair),
+            "angle_ok": slings.included_angle_deg <= load_geometry.MAX_INCLUDED_ANGLE + 1e-9,
+        }
+    if beam:
+        extras["spreader"] = {
+            "mass_t": beam.mass_t, "rise_m": beam.rise_m,
+            "min_side_offset_mm": shape.min_side_offset_mm(),
+            "envelope_radius_mm": beam.envelope_radius_mm,
+            "lower": [
+                dict(index=p.index, x=p.x, y=p.y, z=p.z,
+                     length=shape.height / 2 + beam.rise_m - p.z,
+                     force_kn=case.payload * 9.80665 * s.share,
+                     min_kn=case.payload * s.equilibrium_min_kn / (case.payload + beam.mass_t),
+                     max_kn=case.payload * s.equilibrium_max_kn / (case.payload + beam.mass_t))
+                for p, s in zip(load_geometry.lugs(shape), slings.slings)
+            ],
+        }
+    summary = {
+        **extras,
         "length_m": shape.length,
         "width_m": shape.width,
         "height_m": shape.height,
@@ -853,6 +900,14 @@ def _load_summary(case: CapabilityCase) -> dict[str, Any]:
         "height_source": "输入" if explicit_height is not None else "推算",
         "notes": list(slings.notes),
     }
+    if beam and case.load.spreader.layout:
+        from liftcalc.lifting.beam_layout import configure
+        if case.mode!="single" or explicit_height is not None:
+            raise InputError("吊梁布置仅用于单机，钩高按实际几何计算")
+        configure(summary,case.load.spreader)
+    elif span:
+        twin_upper(summary,span,shape.sling_height is None)
+    return summary
 
 
 def _cg_check(summary: dict[str, Any]) -> CheckResult:
@@ -887,10 +942,11 @@ def _sling_check(summary: dict[str, Any]) -> CheckResult:
     )
     return CheckResult(
         id="load.sling",
-        title="四根吊索夹角与受力",
+        title="吊梁上索夹角与受力" if summary.get("spreader") else "四根吊索夹角与受力",
         formula_id="crane.sling",
         substituted=(
-            f"吊物顶面至吊钩中心的竖向距离 {summary['sling_height_m']:.2f} m；{detail}；"
+            ("钩心至吊点平面法向距离 " if summary.get("pose") else "吊物顶面至吊钩中心的竖向距离 ")
+            + f"{summary['sling_height_m']:.2f} m；{detail}；"
             f"名义拉力最大 {max_force_kn:.2f} kN、最小 {min_force_kn:.2f} kN"
         ),
         inputs={
@@ -901,8 +957,11 @@ def _sling_check(summary: dict[str, Any]) -> CheckResult:
         value=round(max_force_kn, 4),
         verdict=Verdict.NA,
         unit="kN",
-        source="静力线分配 R=W/4·(1±2ex/Lx)·(1±2ey/Ly)，索力 T=R/cosθ",
-        notes=[
+        source=("四索共点平衡，按重力线与吊点平面交点分配索力" if summary.get("pose") else
+                "各刚体力及力矩平衡，独立受拉" if summary.get("spreader",{}).get("layout") else
+                "对称两上索静力平衡" if len(slings)==2 else "四点静力平衡，名义反力取可行范围中值，索力 T=R/cosθ" if summary.get("spreader")
+                else "静力线分配 R=W/4·(1±2ex/Lx)·(1±2ey/Ly)，索力 T=R/cosθ"),
+        notes=["上索承受吊物及吊梁自重，下索仅承受吊物，均按静力计算。"] if summary.get("spreader") else [
             "索力按吊物质量分配，未含吊钩与索具；吊索选型应另乘动载系数",
             "夹角为吊索与竖直方向的夹角；索号 1–4 对应 远前 / 近前 / 远后 / 近后",
         ],
@@ -996,15 +1055,30 @@ def _capability_case(case: CapabilityCase, repo: Repo | None) -> ComputationResu
         hook_mass = float(model_row["hook_main_t"])
         hook_from_db = True
 
+    load_summary = _load_summary(case)
+    beam_mass = load_summary.get("spreader", {}).get("mass_t", 0.0)
+    selected_mass = 0.0
+    if case.load and case.load.gear:
+        from liftcalc.lifting.gear import check_gear
+        if case.mode!="single":
+            raise InputError("编号选索仅适用于单机")
+        gear = check_gear(load_summary,case.load.gear)
+        load_summary["gear"] = gear
+        selected_mass = gear["mass_t"]
+    if case.rigging < 0:
+        raise InputError("吊具及索具质量不得为负")
     required = crane_capability.required_load(
         payload=case.payload,
         hook_mass=hook_mass,
-        rigging=case.rigging,
+        rigging=case.rigging + selected_mass + beam_mass,
         dynamic_factor=case.dynamic_factor,
     )
 
+    catalogs = {}
+
     def load_points(ref: Any) -> list[Any]:
         rows = repo.model_capacity(ref.brand, ref.model)
+        catalogs[ref.brand, ref.model] = rows
         if not rows:
             raise DataError(f"机型 {ref.model} 没有性能数据")
         return [
@@ -1023,7 +1097,6 @@ def _capability_case(case: CapabilityCase, repo: Repo | None) -> ComputationResu
     def points_payload(points: list[Any]) -> list[list[float]]:
         return [[p.boom_len, p.radius, p.rated_load] for p in points]
 
-    load_summary = _load_summary(case)
     checks: list[CheckResult] = []
     aux: dict[str, Any] = {
         "figure": "capability",
@@ -1064,7 +1137,7 @@ def _capability_case(case: CapabilityCase, repo: Repo | None) -> ComputationResu
             radius=case.target_radius, config=case.config, hook_known=hook_mass > 0,
             hook_overload=(
                 selected_hook is not None
-                and case.payload + case.rigging * case.dynamic_factor
+                and case.payload + (case.rigging + selected_mass + beam_mass) * case.dynamic_factor
                 > selected_hook["rated_t"] + crane_capability.TOL
             ),
         )
@@ -1160,8 +1233,24 @@ def _capability_case(case: CapabilityCase, repo: Repo | None) -> ComputationResu
                     notes=["缺口 = 计算总起重量 − 表列额定总起重量 × 负荷率上限"],
                 )
             )
+        angle = load_summary["included_angle_deg"]
+        a, b = load_summary["governing_pair"]
+        angle_ok = load_summary["angle_ok"]
+        angle_text = f"上索 {a} 与 {b} 的空间夹角最大，为 {angle:.3f}°"
+        checks.append(CheckResult(
+            id="load.included_angle", title="钩心处最大索间夹角",
+            substituted=angle_text, value=angle, limit=load_geometry.MAX_INCLUDED_ANGLE,
+            verdict=Verdict.PASS if angle_ok else Verdict.FAIL, unit="°",
+            source="项目限值，取各上索两两夹角的最大值",
+        ))
+        if not angle_ok:
+            reason = angle_text + "，超过 60°。请提高钩心相对上索下端的高度或调整吊点。"
+            explanation = reason if ok else reason + explanation
+            status = "不满足"
         aux["capability"] = {
             "mode": "single",
+            "chart_ok": ok,
+            "brand": case.crane.brand,
             "model": case.crane.model,
             "source_doc": model_row.get("source_doc") if model_row else None,
             "required": required,
@@ -1172,8 +1261,9 @@ def _capability_case(case: CapabilityCase, repo: Repo | None) -> ComputationResu
             "limit": limit,
             "checked": len(records), "status": status, "explanation": explanation,
             "records": records, "target_radius": case.target_radius,
+            "rear_offset_m": case.rear_offset_m,
             "closest_utilization": verdict.closest_utilization,
-            "ok": ok,
+            "ok": ok and angle_ok,
             "max_radius": verdict.max_radius,
             "config": verdict.config,
             "boom_len": verdict.boom_len,
@@ -1303,13 +1393,80 @@ def _capability_case(case: CapabilityCase, repo: Repo | None) -> ComputationResu
             "points_right": points_payload(right_points),
         }
 
+    if case.review:
+        from liftcalc.lifting.review import evaluate
+        cap = aux["capability"]
+        aux["review"] = evaluate(case)
+        for record in aux["review"]:
+            issues = record["issues"]
+            checks.append(CheckResult(id=f"review.{record['code']}",title=record["title"],
+                         value=len(issues),unit="项超限",notes=record["notes"],
+                         verdict=Verdict.FAIL if issues else Verdict.NA,
+                         substituted="。".join(issues) or "支腿平均压力未超限，地基条件待核"))
+            warnings.append(record["title"]+"，"+record["notes"][-1])
+            if issues:
+                cap.update(ok=False,status="不满足",explanation="。".join(issues)+"。"+cap["explanation"])
+            elif cap["ok"]:
+                cap["status"] = "表列满足，另有待核"
+    beam_summary = load_summary.get("spreader",{})
+    if "included_angle_deg" in beam_summary:
+        lower_angle = beam_summary["included_angle_deg"]
+        i,j = beam_summary["governing_pair"]
+        exceeded = lower_angle>load_geometry.MAX_INCLUDED_ANGLE+1e-9
+        msg=f"共孔下索 T{i} 与 T{j} 最大空间夹角 {lower_angle:.3f}°"
+        checks.append(CheckResult(id="load.lower_angle",title="下挂孔处索间夹角",substituted=msg,
+            value=lower_angle,limit=load_geometry.MAX_INCLUDED_ANGLE,unit="°",
+            verdict=Verdict.FAIL if exceeded else Verdict.NA,source="项目索间夹角限值"))
+        if exceeded:
+            cap=aux["capability"]
+            cap.update(ok=False,status="不满足",explanation=msg+"，超过 60°。请复核吊梁高度及挂孔位置。"+cap["explanation"])
+    pending_gear = bool(load_summary.get("spreader",{}).get("bands"))
+    if "gear" in load_summary:
+        cap=aux["capability"]
+        pending_gear = pending_gear or gear["pending"]
+        failures=gear["issues"]
+        checks.append(CheckResult(id="load.gear", title="单件索具静拉力与 SWL 对照",
+                     value=len(failures),unit="项超限",verdict=Verdict.FAIL if failures else Verdict.NA,
+                     substituted="。".join(failures) or gear["pending_reason"] or "已选直索静力上限未超限，挂法与动载另核"))
+        warnings.extend(failures)
+        if failures:
+            cap.update(ok=False,status="不满足",explanation="。".join(failures)+"。"+cap["explanation"])
+    if pending_gear:
+        warnings.append(load_summary.get("gear", {}).get("pending_reason") or "托底吊带承载能力待核。")
+        if aux["capability"]["ok"]:
+            aux["capability"]["status"]="表列满足，索具待核"
     checks.append(_cg_check(load_summary))
-    checks.append(_sling_check(load_summary))
+    if problem := load_summary.get("balance_issue"):
+        cap = aux["capability"]
+        checks.append(CheckResult(id="load.sling",title="吊挂系统静力平衡",value=1,unit="项未平衡",substituted=problem,verdict=Verdict.FAIL))
+        cap.update(ok=False,status="不满足",explanation=problem+"。"+cap["explanation"])
+    else:
+        checks.append(_sling_check(load_summary))
     if case.mode == "dual":
         checks.append(_split_check(aux["capability"]["split"], load_summary))
 
     aux['capability']['tonnage_class'] = model_row.get('tonnage_class') if model_row else None
+    selections = [("", case.crane, verdict)] if case.mode == "single" else [
+        ("A", case.crane, verdict_left), ("B", case.second, verdict_right),
+    ]
+    aux["performance_charts"] = []
+    for tag, ref, choice in selections:
+        if tag and choice.boom_len is None:
+            continue
+        try:
+            metadata = repo.crane_model(ref.brand, ref.model) if tag == "B" else model_row
+        except DataError:
+            metadata = None
+        if metadata:
+            config = choice.config if tag or choice.boom_len is not None else case.config
+            chart = select_chart(catalogs[ref.brand, ref.model], metadata, config, choice.boom_len,
+                                 tag=tag, radius=choice.max_radius)
+            if chart:
+                aux["performance_charts"].append(chart)
     verdict_name, governing, utilization = summarize(checks)
+    # 索间角合格不能使缺少性能表或吊钩资料的工况通过。
+    if case.mode == "single" and (status == "资料不足" or pending_gear) and verdict_name != Verdict.FAIL:
+        verdict_name = Verdict.NA
     if case.mode == "dual" and not aux["capability"]["ok"]:
         verdict_name = Verdict.FAIL
     return ComputationResult(

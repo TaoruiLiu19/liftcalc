@@ -1,0 +1,69 @@
+{
+  "kind": "rail.transfer",
+  "transfer": {
+    "length": 12,
+    "width": 3,
+    "height": 3,
+    "mass": 16,
+    "cg": [
+      1,
+      0,
+      0
+    ],
+    "lugs": [[-5.6,0],[5.6,0]],
+    "cranes": [
+      {
+        "brand": "徐工",
+        "model": "XCT130L8_1",
+        "boom_buffer": 1,
+        "hook": 0.64,
+        "hook_rating": 75,
+        "rigging": 0.2,
+        "sling_height": 2,
+        "footprint_length": 11,
+        "footprint_width": 7.9
+      },
+      {
+        "brand": "徐工",
+        "model": "XCT130L8_1",
+        "boom_buffer": 1,
+        "hook": 0.64,
+        "hook_rating": 75,
+        "rigging": 0.2,
+        "sling_height": 2,
+        "footprint_length": 11,
+        "footprint_width": 7.9
+      }
+    ],
+    "start": [
+      -11,
+      0,
+      90
+    ],
+    "end": [
+      11,
+      0,
+      90
+    ],
+    "bottom": 1,
+    "gauge": 1.435,
+    "factor": 1.1,
+    "obstacles": [],
+    "auto_stations": true,
+    "auto_route": true,
+    "beam": {
+      "length": 12.8,
+      "width": 3.8,
+      "mass": 1.2,
+      "points": [[-4.2,-1.65,0],[4.2,-1.65,0],[4.2,1.65,0],[-4.2,1.65,0]],
+      "lower_rigging": [0.05,0.05,0.05,0.05],
+      "envelope_radius_mm": 40,
+      "rating": 20,
+      "rise": 1.2
+    },
+    "plan_clearance": 0.3
+  },
+  "meta": {
+    "project": "双机共用平衡梁 · 上轨示例"
+  }
+}

@@ -37,7 +37,7 @@ function measure(event:Event) {
   </label>
   <p v-if="error" class="height-error" role="alert">{{error}}</p>
   <p v-else-if="rise!==null && rise>0" class="muted">顶面至吊钩中心 {{rise.toFixed(2)}} m · 底面至吊钩中心 {{(bodyHeight+rise).toFixed(2)}} m</p>
-  <p v-else class="muted">{{measurement.datum==='estimate'?'按最短吊索与水平面成 60° 估算。':'填写吊索张紧时的竖向距离。'}}</p>
+  <p v-else class="muted">{{measurement.datum==='estimate'?'按水平距离最远的上索与水平面成 60° 估算。':'填写吊索张紧时的竖向距离。'}}</p>
 </fieldset>
 </template>
 <style scoped>

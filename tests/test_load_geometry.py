@@ -13,6 +13,8 @@ import pytest
 from docx import Document
 
 from liftcalc.core.errors import InfeasibleSectionError
+from liftcalc.core.result import Verdict
+from liftcalc.dusk import DesktopApi
 from liftcalc.data.importer import build_db
 from liftcalc.data.repo import Repo
 from liftcalc.drawing.figures import elevation_figure, figures_for
@@ -111,7 +113,8 @@ def test_offset_hook_lengths_balance_horizontal_forces() -> None:
     shape = _shape(cg_x=-0.8, cg_y=0.3, cg_z=0.25, lug_inset=0.2, sling_height=None)
     report = G.sling_report(shape, weight_t=10)
     runs = [math.hypot(lug.x - shape.cg_x, lug.y - shape.cg_y) for lug in G.lugs(shape)]
-    assert report.sling_height == pytest.approx(min(runs) * math.sqrt(3))
+    assert report.sling_height == pytest.approx(max(runs) * math.sqrt(3))
+    assert report.included_angle_deg <= 60 + 1e-9
     assert [s.length for s in report.slings] == pytest.approx([math.hypot(r, report.sling_height) for r in runs])
     for axis in ("x", "y"):
         hook = getattr(shape, "cg_" + axis)
@@ -280,7 +283,7 @@ def test_report_has_load_and_cg_section(repo: Repo, tmp_path: Path) -> None:
     headings = [paragraph.text for paragraph in document.paragraphs
                 if paragraph.style.name.startswith("Heading")]
     assert "2 吊物与重心" in headings
-    assert "3 采用工况与逐项校核" in headings
+    assert headings[2:4] == ["3 起重机性能参数与查表依据", "4 采用工况与逐项校核"]
     tables = [[[cell.text for cell in row.cells] for row in table.rows]
               for table in document.tables]
     joined = "\n".join(
@@ -301,7 +304,7 @@ def test_dual_report_shows_split(repo: Repo, tmp_path: Path) -> None:
     document = Document(path)
     headings = [paragraph.text for paragraph in document.paragraphs
                 if paragraph.style.name.startswith("Heading")]
-    assert "3 双机抬吊的负荷分配" in headings
+    assert headings[2:4] == ["3 起重机性能参数与查表依据", "4 双机抬吊的负荷分配"]
     joined = "\n".join(paragraph.text for paragraph in document.paragraphs)
     assert "按重心位置分配" in joined
 
@@ -325,3 +328,134 @@ def test_four_sling_bounds_are_attainable_in_equilibrium(ex,ey):
         assert sling.equilibrium_min_kn == pytest.approx(min(limits))
         assert sling.equilibrium_max_kn == pytest.approx(max(limits))
         assert min(limits) <= sling.force_t*9.80665 <= max(limits)
+
+
+@pytest.mark.parametrize("delta,expected", [(-.001, Verdict.FAIL), (0, Verdict.PASS), (.001, Verdict.PASS)])
+def test_hook_angle_is_pairwise_and_governs_single_lift(repo, delta, expected):
+    height = math.sqrt(3) * math.hypot(3, 1.5) + delta
+    case = _case(load=dict(length_m=6, width_m=3, height_m=2.5, sling_height_m=height))
+    result = run_case(case, repo)
+    load, cap = result.aux["load"], result.aux["capability"]
+    assert load["included_angle_deg"] == pytest.approx(2*math.degrees(math.atan2(math.hypot(3,1.5),height)))
+    assert load["governing_pair"] in ([1,4], [2,3])
+    assert result.verdict == expected
+    assert cap["chart_ok"] and cap["ok"] == (expected == Verdict.PASS)
+    if delta < 0:
+        assert "超过 60°" in cap["explanation"]
+        assert any("方案不通过" in t.content for t in elevation_figure(result).primitives if isinstance(t, Text))
+
+
+def _spreader_case():
+    points = [dict(x=x, y=y, z=z) for x,y,z in [
+        (2.3,1.65,.2), (-2.1,1.7,0), (3.2,-1,-1.25), (-2.4,-1.6,-.3),
+    ]]
+    return _case(load=dict(length_m=6, width_m=3, height_m=2.5, cg=dict(x=.2,y=-.1),
+        spreader=dict(mass_t=.8, rise_m=.9, points=points)))
+
+
+def test_spreader_marks_only_cargo_pins_as_solid_dots(repo, tmp_path):
+    import ezdxf
+
+    api = DesktopApi(repo)
+    snap = api.calculate(_spreader_case())
+    result, sheet = api._get(snap["id"])
+    axon = next(f for f in figures_for(result) if "三维" in f.title)
+    for figure in (sheet, axon):
+        dots = [p for p in figure.primitives if isinstance(p, Circle) and p.filled]
+        assert len(dots) == 4
+        assert all(p.layer == LAYER_RIGGING for p in dots)
+    path = tmp_path / "pins.dxf"
+    path.write_bytes(api.render(snap["id"], "dxf")[0])
+    lines = ezdxf.readfile(path).modelspace().query("LWPOLYLINE")
+    assert sum(p.has_arc and p.closed and p.dxf.const_width > 0 for p in lines) == 4
+
+
+def test_spreader_load_path_and_exports(repo):
+    case = _spreader_case()
+    api = DesktopApi(repo)
+    snap = api.calculate(case)
+    load = snap["load"]
+    assert snap["cap"]["ok"]
+    assert snap["cap"]["required"] == pytest.approx(10 + .616 + (.8 + .3)*1.1)
+    assert load["included_angle_deg"] <= 60 + 1e-9
+    lower = load["spreader"]["lower"]
+    assert sum(p["force_kn"] for p in lower) == pytest.approx(98.0665)
+    for k in "xy":
+        assert sum(p[k]*p["force_kn"] for p in lower) == pytest.approx(98.0665*load["cg"][k])
+    assert sum(s["force_t"]*math.cos(math.radians(s["angle_deg"])) for s in load["slings"]) == pytest.approx(10.8)
+    for p, top in zip(lower, load["slings"]):
+        assert (p["x"],p["y"]) == (top["x"],top["y"])
+        assert p["length"] == pytest.approx(1.25+.9-p["z"])
+        assert p["min_kn"] <= p["force_kn"] <= p["max_kn"]
+    assert load["required_lift_height_m"] == pytest.approx(1+2.5+.9+max(s["run"] for s in load["slings"])*math.sqrt(3))
+    assert "车尾距未核实" in snap["svg"] and "车尾至吊物" not in snap["svg"]
+    html = api.report(snap["id"])
+    assert "车尾距未核实" in html and "图估" not in html
+    assert all(word in html for word in ("钩心最大索间夹角", "销孔中心", "吊梁质量", "下索"))
+    assert api.render(snap["id"], "docx")[0].startswith(b"PK")
+
+
+@pytest.mark.parametrize("offset", ["auto", 4.679, 4.1, None, "", 0, -2])
+def test_elevation_with_verified_chassis(repo, offset):
+    api = DesktopApi(repo)
+    case = dict(kind="crane.capability", payload=10, hook_mass=.735, rigging=.3,
+                crane=dict(brand="三一", model="STC2400C8PHEV"),
+                load=dict(length_m=6, width_m=3, height_m=2.5), target_radius=12)
+    if offset != "auto":
+        case["rear_offset_m"] = offset
+    snap = api.calculate(case)
+    svg, html = snap["svg"], api.report(snap["id"])
+    assert snap["cap"]["ok"] and snap["cap"]["max_radius"] == 12
+    if offset in ("auto", 4.679):
+        assert "车尾至吊物 d=4.321 m" in svg and "2024年5月版" in svg
+        assert "294+1650+2735=4679 mm" in html
+    elif offset == 4.1:
+        assert "车尾至吊物 d=4.900 m" in svg and "手动填写" in svg
+        assert "车尾距 4.100 m（手动填写）" in html and "4679 mm" not in html
+    else:
+        assert "车尾" not in svg and "车尾距" not in html and "4679 mm" not in html
+
+
+def test_manual_rear_distance_without_catalog_dimension(repo):
+    api = DesktopApi(repo)
+    case = _spreader_case()
+    case["rear_offset_m"] = 3.85
+    snap = api.calculate(case)
+    gap = snap["cap"]["max_radius"] - .2 - 3 - 3.85
+    assert f"车尾至吊物 d={gap:.3f} m" in snap["svg"]
+    assert "车尾距 3.850 m（手动填写）" in api.report(snap["id"])
+
+
+@pytest.mark.parametrize("point,error", [
+    ((0,0,-1.25), "穿过"), ((1,1.5,0), "贴靠"), ((4,2,0), "侧面"),
+    ((2,1.7,-1.26), "高度"), ((-2.1,1.7,.3), "重合"),
+])
+def test_spreader_rejects_bad_pins(repo,point,error):
+    case = _spreader_case()
+    case["load"]["spreader"]["points"][0] = dict(zip("xyz",point))
+    with pytest.raises(InfeasibleSectionError,match=error):
+        run_case(case, repo)
+
+
+def test_spreader_needs_positive_upper_rise_and_balanced_reactions(repo):
+    case = _spreader_case()
+    case["load"]["sling_height_m"] = .9
+    with pytest.raises(InfeasibleSectionError, match="须高于"):
+        run_case(case, repo)
+    case["load"]["sling_height_m"] = 4
+    assert run_case(case, repo).verdict == Verdict.FAIL
+    case["load"]["cg"] = dict(x=-2.95)
+    with pytest.raises(InfeasibleSectionError, match="重心"):
+        run_case(case, repo)
+
+
+def test_lower_sling_envelope_must_clear_the_load(repo):
+    case = _spreader_case()
+    case["load"]["spreader"]["envelope_radius_mm"] = 100
+    with pytest.raises(InfeasibleSectionError, match="吊点 4.*触及"):
+        run_case(case, repo)
+    case["load"]["spreader"]["envelope_radius_mm"] = 35
+    api = DesktopApi(repo)
+    result = api.calculate(case)
+    assert result["load"]["spreader"]["min_side_offset_mm"] == pytest.approx(100)
+    assert "65 mm（扣除包络半径）" in api.report(result["id"])

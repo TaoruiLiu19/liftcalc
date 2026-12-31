@@ -8,10 +8,38 @@ import sqlite3
 from pathlib import Path
 
 from liftcalc.data.importer import build_db
+from liftcalc.data.rear import _dimension, rear_dimension
 from liftcalc.data.repo import Repo
 from liftcalc.data.validate import validate_db
 
 PACK = Path(__file__).resolve().parents[1] / "src" / "liftcalc" / "data" / "pack"
+
+
+def test_rear_dimension_coverage_and_variant_selection():
+    with (PACK/"crane"/"models.csv").open(encoding="utf-8-sig") as stream:
+        keys = {(row["brand"],row["model"]) for row in csv.DictReader(stream)}
+    with (PACK/"crane"/"rear_offsets.csv").open(encoding="utf-8-sig") as stream:
+        rows = list(csv.DictReader(stream))
+    assert {(row["brand"],row["model"]) for row in rows} == keys
+    for row in rows:
+        item = rear_dimension(row["brand"], row["model"], row["config"])
+        assert item.basis and item.method == row["method"]
+        assert item.method in ("missing", "chain")
+        if item.method == "missing":
+            assert item.offset_m is None and not row["chain_mm"]
+        else:
+            assert item.page and item.reference and item.version and item.offset_m > 0
+            assert _dimension(row, "其他版本").offset_m is None
+            for override in (dict(method="scaled"), dict(chain_mm="3600"), dict(page=""), dict(config="")):
+                assert _dimension({**row, **override}, item.reference).offset_m is None
+    config = "全配重36.2t·支腿全伸·360°·巴西缓速器版"
+    assert rear_dimension("三一","STC1200T7",config).offset_m == (440+1650+2282)/1000
+    assert rear_dimension("三一","STC1200T7",config+"·主臂38.4m").offset_m == 4.372
+    assert rear_dimension("三一","STC1200T7").offset_m is None
+    assert rear_dimension("三一","STC1200T7",config+"改型").offset_m is None
+    assert rear_dimension("徐工","STC1200T7",config).offset_m is None
+    assert rear_dimension("三一","STC500C5-8","主臂，配重9.1t，360°，100%载荷").offset_m is None
+    assert rear_dimension("三一","STC500C5-8","主臂Pro版，配重11t").offset_m is None
 
 
 def test_build_and_validate_shipped_pack(tmp_path: Path) -> None:
@@ -27,6 +55,8 @@ def test_build_and_validate_shipped_pack(tmp_path: Path) -> None:
     repo = Repo(db)
     options = repo.workbench_models()
     assert options and all(option["tonnage_class_t"] > 0 for option in options)
+    for model, value in (("QY70K-1", None), ("STC1200T7", 4.372), ("STC2400C8PHEV", 4.679)):
+        assert {row["rear_offset_m"] for row in options if row["model"] == model} == {value}
     qy70_configs = [row for row in options if row["brand"] == "徐工" and row["model"] == "QY70K-1"]
     chart = repo.model_capacity("徐工", "QY70K-1")
     assert qy70_configs

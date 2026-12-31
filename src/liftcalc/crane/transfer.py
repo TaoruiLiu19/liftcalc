@@ -12,6 +12,10 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from liftcalc.crane.capability import DUAL_LIMIT
+from liftcalc.crane.chart import chart_interval
+from liftcalc.lifting.gear import Gear, transfer_gear_check
+from liftcalc.lifting.load_geometry import LoadShape, Spreader, vertical_reaction_bounds
+from liftcalc.core.errors import InfeasibleSectionError
 
 Positive = Annotated[float, Field(gt=0)]
 Nonnegative = Annotated[float, Field(ge=0)]
@@ -55,6 +59,75 @@ class Crane(Inputs):
     radius_limit: Positive | None = None
 
 
+class FourDropRig(Inputs):
+    points: tuple[tuple[float, float, float], ...] = Field(min_length=4, max_length=4)
+    lower_rigging: tuple[Nonnegative, Nonnegative, Nonnegative, Nonnegative] = (0, 0, 0, 0)
+    rise: Positive = 1  # 仅用于绘图，顶面至梁中心线
+    envelope_radius_mm: Positive | None = None
+
+
+class BalanceBeam(FourDropRig):
+    """两上四下平衡梁。梁框与吊物轴线平行，坐标统一以吊物形心为原点。"""
+    length: Positive
+    width: Positive
+    mass: Positive
+    center: XY = (0, 0)
+    cg: XY = (0, 0)
+    rating: Positive | None = None
+
+
+class CrossBeam(Inputs):
+    """沿第一销孔至第二销孔为正向，梁中心与两孔中点重合。"""
+    pins: tuple[int, int]
+    length: Positive
+    width: Positive
+    mass: Positive
+    rating: Positive | None = None
+    upper_offset: float = 0
+    cg_offset: float = 0
+    upper_span: Nonnegative = 0  # 0 表示单吊耳，正数表示两上吊耳间距
+    included_deg: Annotated[float, Field(gt=0, le=60)] = 60
+
+    @property
+    def half_angle(self):
+        return math.radians(self.included_deg/2)
+
+
+class IndependentBeams(FourDropRig):
+    bars: tuple[CrossBeam, CrossBeam]
+
+    @property
+    def mass(self):
+        return sum(bar.mass for bar in self.bars)
+
+    @model_validator(mode="after")
+    def validate_layout(self):
+        if sorted(i for bar in self.bars for i in bar.pins) != [1, 2, 3, 4]:
+            raise ValueError("两根独立吊梁应分别连接两个吊点，P1 至 P4 各使用一次。")
+        for tag, bar in zip("AB", self.bars):
+            a, b = (self.points[i-1][:2] for i in bar.pins)
+            span = math.dist(a, b)
+            if span < 1e-6 or span > bar.length + 1e-9:
+                raise ValueError(f"{tag} 吊梁的下吊点重合或间距超过梁长。")
+            if max(abs(bar.upper_offset)+bar.upper_span/2, abs(bar.cg_offset)) > bar.length/2:
+                raise ValueError(f"{tag} 吊梁上吊点或重心超过梁端。")
+        first, second = self.boxes()
+        if first.distance(second) <= 1e-9:
+            raise ValueError("两根独立吊梁在同一平面内相交或接触，请检查配对和梁尺寸。")
+        return self
+
+    def boxes(self):
+        result = []
+        for bar in self.bars:
+            (x,y), (u,v) = (self.points[i-1][:2] for i in bar.pins)
+            result.append(Box(((x+u)/2, (y+v)/2), bar.length, bar.width,
+                              math.degrees(math.atan2(v-y, u-x))))
+        return result
+
+    def supports(self):
+        return tuple(world(box.pose, (bar.upper_offset, 0)) for bar, box in zip(self.bars, self.boxes()))
+
+
 class Transfer(Inputs):
     auto_route: bool = False
     auto_stations: bool = False
@@ -63,7 +136,11 @@ class Transfer(Inputs):
     height: Positive
     mass: Positive
     cg: tuple[float, float, float]
-    lugs: tuple[XY, XY]
+    lugs: tuple[XY, XY] | None = None
+    beam: BalanceBeam | IndependentBeams | None = None
+    gear: dict[str, Gear] = Field(default_factory=dict, description=(
+        "单件索具。直吊 SA/SB，梁上 UA/UB 或双肢 UA1/UA2、UB1/UB2，梁下 T1～T4。"
+        "cranes.rigging 及 beam.lower_rigging 另计未选件和附件。"))
     cranes: tuple[Crane, Crane]
     start: tuple[float, float, float]
     end: tuple[float, float, float]
@@ -85,7 +162,49 @@ class Transfer(Inputs):
             ]}
         return data
 
-    def shares(self):
+    @property
+    def independent(self):
+        return isinstance(self.beam, IndependentBeams)
+
+    @model_validator(mode="after")
+    def check_lugs(self):
+        if self.gear:
+            valid = {slot for group in self.upper_slots for slot in group}
+            if self.beam:
+                valid.update(("T1","T2","T3","T4"))
+            if extra := self.gear.keys() - valid:
+                raise ValueError("索具与双机挂法不符，请核对 " + "、".join(sorted(extra)))
+        if self.independent and self.lugs is not None:
+            raise ValueError("独立吊梁的上吊点由配对及梁上偏距确定，请勿重复指定。")
+        if not self.independent and self.lugs is None:
+            raise ValueError("请填写两处吊点。")
+        return self
+
+    @property
+    def upper_slots(self):
+        if not self.beam:
+            return (("SA",), ("SB",))
+        return tuple((f"U{tag}1", f"U{tag}2") if self.independent and self.beam.bars[i].upper_span
+                     else (f"U{tag}",) for i,tag in enumerate("AB"))
+
+    @property
+    def upper_masses(self):
+        if not self.gear:
+            return tuple(c.rigging for c in self.cranes)
+        return tuple(c.rigging + sum(self.gear[k].mass_kg for k in slots if k in self.gear)/1000
+                     for c,slots in zip(self.cranes,self.upper_slots))
+
+    @property
+    def lower_masses(self):
+        if not self.beam:
+            return ()
+        raw = self.beam.lower_rigging
+        if not self.gear:
+            return raw
+        return tuple(m + (self.gear[key].mass_kg/1000 if key in self.gear else 0)
+                     for key,m in zip(("T1","T2","T3","T4"),raw))
+
+    def cargo_shares(self):
         a, b = self.lugs
         gx, gy, gz = self.cg
         if any(abs(x) > self.length / 2 or abs(y) > self.width / 2
@@ -101,6 +220,134 @@ class Transfer(Inputs):
         if not 0 < share < 1:
             raise ValueError("重心水平投影须在两吊点之间，两侧均须受拉。")
         return 1-share, share
+
+    def independent_statics(self, shape):
+        rig = self.beam
+        total = self.suspended_mass
+        centers = [world(box.pose, (bar.cg_offset, 0)) for bar,box in zip(rig.bars, rig.boxes())]
+        g = tuple((self.mass*self.cg[i] + sum(bar.mass*p[i] for bar,p in zip(rig.bars, centers))
+                   + sum(r*p[i] for r,p in zip(self.lower_masses, rig.points))) / total for i in (0,1))
+        hooks = self.hooks
+        shares = self.upper_shares(g, hooks)
+        lower = [None]*4
+        checks = []
+        for tag, bar, share in zip("AB", rig.bars, shares):
+            a,b = (n-1 for n in bar.pins)
+            span = math.dist(rig.points[a][:2], rig.points[b][:2])
+            # 以第一孔取矩，求两根下索在梁端的反力，再逐根扣除下索具自重。
+            support = share*total
+            load = support-bar.mass
+            second = (support*(span/2+bar.upper_offset)-bar.mass*(span/2+bar.cg_offset))/span
+            for i, reaction in ((a,load-second), (b,second)):
+                r = self.lower_masses[i]
+                if reaction-r <= 1e-9:
+                    raise ValueError(f"{tag} 吊梁 P{i+1} 下索无法保持受拉，请核对上吊点、配对及重心。")
+                p = rig.points[i]
+                lower[i] = dict(point=p, length=rig.rise+self.height/2-p[2], rigging=r, tag=tag,
+                                force_kn=(reaction-r)*9.80665, top_kn=reaction*9.80665)
+            demand = load*self.factor
+            checks.append(dict(name=f"{tag} 吊梁", pins=bar.pins, mass=bar.mass, span=span,
+                               demand=demand, rating=bar.rating, support=support, load=load,
+                               upper_kn=support*9.80665/(2*math.cos(bar.half_angle) if bar.upper_span else 1),
+                               angle=bar.included_deg if bar.upper_span else None, upper_span=bar.upper_span,
+                               status="待核" if bar.rating is None else
+                               ("超限" if demand > bar.rating + 1e-9 else "满足")))
+        status = max((item["status"] for item in checks), key=("满足","待核","超限").index)
+        return dict(lower=lower, total=total, resultant=g, shares=shares, hooks=hooks, bars=checks,
+                    status=status, side_pending=shape.min_side_offset_mm() is not None
+                    and rig.envelope_radius_mm is None)
+
+    @staticmethod
+    def upper_shares(g, hooks):
+        a,b = hooks
+        dx,dy = b[0]-a[0],b[1]-a[1]
+        span = math.hypot(dx,dy)
+        if span < 1e-6:
+            raise ValueError("两个上吊点不能重合。")
+        if abs((g[0]-a[0])*dy-(g[1]-a[1])*dx)/span > 1e-8:
+            raise ValueError("合成重心偏离 UA、UB 连线，两个竖直上吊点不能维持水平平衡。")
+        share_b = ((g[0]-a[0])*dx+(g[1]-a[1])*dy)/span**2
+        if not 0 < share_b < 1:
+            raise ValueError("合成重心须位于两个上吊点之间，两机均须受拉。")
+        return 1-share_b, share_b
+
+    def beam_statics(self):
+        beam = self.beam
+        shape = LoadShape(self.length,self.width,self.height,*self.cg,
+                          spreader=Spreader(beam.mass,beam.rise,beam.points,beam.envelope_radius_mm))
+        try:
+            bounds = vertical_reaction_bounds(shape)
+        except InfeasibleSectionError as exc:
+            raise ValueError(str(exc)) from exc
+        if self.independent:
+            return self.independent_statics(shape)
+        points = (*self.lugs, beam.cg, *beam.points)
+        for name, p in zip(("UA","UB","梁重心","P1","P2","P3","P4"),points):
+            if (abs(p[0]-beam.center[0]) > beam.length/2 + 1e-9
+                    or abs(p[1]-beam.center[1]) > beam.width/2 + 1e-9):
+                raise ValueError(f"{name} 超出平衡梁包络，请核对梁尺寸、梁中心或吊点位置。")
+        # 两机静力分载只依赖合力与合力矩，不以四根下索等分为前提。
+        total = self.suspended_mass
+        g = tuple((self.mass*self.cg[i] + beam.mass*beam.cg[i] +
+                   sum(r*p[i] for r,p in zip(self.lower_masses,beam.points))) / total for i in (0,1))
+        shares = self.upper_shares(g, self.hooks)
+        demand = (self.mass+sum(self.lower_masses))*self.factor
+        lower = [dict(point=p, length=beam.rise+self.height/2-p[2],
+                      min_kn=lo*self.mass*9.80665, max_kn=hi*self.mass*9.80665,
+                      rigging=r) for p,(lo,hi),r in zip(beam.points,bounds,self.lower_masses)]
+        return dict(lower=lower, total=total, resultant=g, shares=shares,
+                    demand=demand, rating=beam.rating, hooks=self.hooks,
+                    side_pending=shape.min_side_offset_mm() is not None and beam.envelope_radius_mm is None,
+                    status="待核" if beam.rating is None else
+                    ("超限" if demand > beam.rating + 1e-9 else "满足"))
+
+    def shares(self):
+        return self.beam_statics()["shares"] if self.beam else self.cargo_shares()
+
+    @property
+    def suspended_mass(self):
+        return self.mass + self.beam.mass + sum(self.lower_masses) if self.beam else self.mass
+
+    def gross_loads(self, shares):
+        total = self.suspended_mass
+        return [(total*share + rigging)*self.factor + c.hook
+                for c, share, rigging in zip(self.cranes, shares, self.upper_masses)]
+
+    @property
+    def hooks(self):
+        return self.beam.supports() if self.independent else self.lugs
+
+    def upper_eyes(self, side):
+        hook = self.hooks[side]
+        if self.independent and (bar := self.beam.bars[side]).upper_span:
+            _,_,c,s = self.beam.boxes()[side].pose
+            return tuple(world((*hook,c,s),(sign*bar.upper_span/2,0)) for sign in (-1,1))
+        return (hook,)
+
+    def upper_rise(self, side):
+        if self.independent and (bar := self.beam.bars[side]).upper_span:
+            return bar.upper_span/(2*math.tan(bar.half_angle))
+        return self.cranes[side].sling_height
+
+    @property
+    def beam_bodies(self):
+        if self.independent:
+            return tuple((f"{tag} 吊梁", box) for tag,box in zip("AB",self.beam.boxes()))
+        if self.beam:
+            return (("平衡梁", Box(self.beam.center, self.beam.length, self.beam.width, 0)),)
+        return ()
+
+    @property
+    def beam_corners(self):
+        return tuple(p for _,box in self.beam_bodies for p in box.corners)
+
+    @property
+    def sweep_radius(self):
+        return max([math.hypot(self.length,self.width)/2, *(math.hypot(*p) for p in self.beam_corners)])
+
+    @property
+    def travel_half_width(self):
+        return max([self.width/2, *(abs(y) for _,y in self.beam_corners)])
 
     @property
     def route(self):
@@ -124,6 +371,12 @@ def world(pose, point):
     x, y, c, s = pose
     u, v = point
     return x + c*u - s*v, y + s*u + c*v
+
+
+def beam_pose(pose, frame):
+    _,_,c,s = pose
+    u,v,a,b = frame
+    return (*world(pose, (u,v)), c*a-s*b, s*a+c*b)
 
 
 def clearance(case, pose, disk):
@@ -215,6 +468,9 @@ class StationGeometry:
         obstacles = tuple(f"障碍物 {i} 禁入区" for i in range(1, len(disks)+1))
         self.cargo_labels = ("A 机占地包络", "B 机占地包络", *obstacles)
         self.boom_labels = ((self.cargo_labels[1], *obstacles), (self.cargo_labels[0], *obstacles))
+        self.moving_pairs = tuple(("吊物", label) for label in self.cargo_labels)
+        beams = case.beam_bodies
+        self.moving_pairs += tuple((name, label) for name,_ in beams for label in self.cargo_labels)
         fixed = [(boxes[0].distance(boxes[1]), "A 机占地包络 / B 机占地包络")]
         for box, label in zip(boxes, self.cargo_labels):
             fixed.extend((clearance(box, box.pose, disk), f"{label} / {name}")
@@ -234,9 +490,13 @@ class StationGeometry:
         def cargo_gaps(pose):
             sides = (boxes[0].separation(pose, case.length, case.width),
                      boxes[1].separation(pose, case.length, case.width))
-            if not disks:
-                return sides
-            return (*sides, *(clearance(case, pose, disk) for disk in disks))
+            if disks:
+                sides += tuple(clearance(case, pose, disk) for disk in disks)
+            for _,beam in beams:
+                bp = beam_pose(pose, beam.pose)
+                sides += tuple(box.separation(bp,beam.length,beam.width) for box in boxes)
+                sides += tuple(clearance(beam,bp,disk) for disk in disks)
+            return sides
 
         @lru_cache(maxsize=size)
         def boom_gaps(hooks):
@@ -266,12 +526,13 @@ class _RouteClearanceRejected(ValueError):
 
 
 def route_intervals(case, route):
+    radius = case.sweep_radius
     leg_count = len(route)-1
     total = 0
     for leg, (a, b) in enumerate(zip(route, route[1:])):
         travel = math.dist(a[:2], b[:2])
         turn = abs(math.radians(b[2]-a[2]))
-        sweep = travel + turn*math.hypot(case.length, case.width)/2
+        sweep = travel + turn*radius
         count = max(1, math.ceil(sweep/.2), math.ceil(turn/math.radians(1)))
         total += count
         if total > 5000:
@@ -356,7 +617,7 @@ def choose_chart(options, gross, samples):
 
     def rank(chart):
         radii, ratings = chart.radii, chart.ratings
-        first, stop = bisect_left(radii, lower), bisect_left(radii, upper) + 1
+        first, stop = chart_interval(radii, lower, upper)
         bucket = ratings[first:stop]
         ratio = max((gross / rating for rating in bucket if rating > 0), default=math.inf)
         covers = radii[0] <= lower and upper <= radii[-1] and all(r > 0 for r in bucket)
@@ -381,7 +642,7 @@ def choose_chart(options, gross, samples):
 
 def check_chart(crane, tag, gross, rows, radii, bucket_check, bounds, witness, segment, diagnostics):
     lower, upper = bounds
-    ratio, missing, overload_in_bucket = bucket_check(bisect_left(radii, lower), bisect_left(radii, upper)+1)
+    ratio, missing, overload_in_bucket = bucket_check(*chart_interval(radii, lower, upper))
     segment["ratios"].append(ratio)
     covered = bool(rows) and radii[0] <= lower and upper <= radii[-1]
     observed_low, observed_high = min(witness), max(witness)
@@ -438,17 +699,17 @@ def analyze(case, repo, *, chart_cache=None, diagnostics=False, geometry=None, m
 def assess_route(case, repo, chart_cache, options, *, diagnostics=False, geometry=None,
                  require_clearance=False, minimum_gap=None):
     """Measure the route once, then select and check its full-route load charts."""
-    shares = case.shares()
+    beam = case.beam_statics() if case.beam else None
+    shares = beam["shares"] if beam else case.shares()
     if geometry is None:
         geometry = StationGeometry(case)
     fixed_gap, stationary = geometry.fixed_gap, geometry.stationary
-    loads = [(case.mass*share + crane.rigging)*case.factor + crane.hook
-             for crane, share in zip(case.cranes, shares)]
+    loads = case.gross_loads(shares)
 
     route = case.route
-    lug_radii = tuple(math.hypot(*lug) for lug in case.lugs)
+    lug_a, lug_b = case.hooks
+    lug_radii = tuple(math.hypot(*lug) for lug in (lug_a,lug_b))
     lug_radius_sum = sum(lug_radii)
-    lug_a, lug_b = case.lugs
     crane_a, crane_b = case.cranes
 
     @lru_cache(maxsize=2048)
@@ -490,7 +751,7 @@ def assess_route(case, repo, chart_cache, options, *, diagnostics=False, geometr
             if gross-crane.hook > crane.hook_rating:
                 reason = f"{tag} 机主吊钩组承载超限"
                 unsafe.append(reason)
-                explain(reason, f"吊物分担质量及吊索具经系数放大后为 {gross-crane.hook:.2f} t，主吊钩组额定起重量 {crane.hook_rating:.2f} t。", 0.0)
+                explain(reason, f"分担质量及本侧吊索具经系数放大后为 {gross-crane.hook:.2f} t，主吊钩组额定起重量 {crane.hook_rating:.2f} t。", 0.0)
             witness = (radii_start[j], radii_mid[j], radii_end[j])
             radius = witness[1]
             lower, upper = radius-delta, radius+delta
@@ -510,21 +771,21 @@ def assess_route(case, repo, chart_cache, options, *, diagnostics=False, geometr
             radius_bounds.append((max(0, lower), upper))
             samples.append(((lower, upper), witness))
         lower_gap = fixed_gap
-        for i, label in enumerate(geometry.cargo_labels):
+        for i, (body, label) in enumerate(geometry.moving_pairs):
             distances = (cargo_start[i], cargo_mid[i], cargo_end[i])
-            lower_gap = min(lower_gap, (distances[1]-sweep/2, "吊物 / "+label))
+            lower_gap = min(lower_gap, (distances[1]-sweep/2, body+" / "+label))
             closest = min(distances)
             if closest <= 0:
-                reason = f"吊物与{label}接触或相交"
+                reason = f"{body}与{label}接触或相交"
                 unsafe.append(reason)
-                explain(reason, f"吊物水平投影与{label}接触或相交。", times[distances.index(closest)])
+                explain(reason, f"{body}水平投影与{label}接触或相交。", times[distances.index(closest)])
             elif label.startswith("障碍") and closest < case.plan_clearance:
-                reason = f"吊物 / {label} 水平净距不足"
+                reason = f"{body} / {label} 水平净距不足"
                 unsafe.append(reason)
                 explain(reason, f"采样净距 {closest:.3f} m，小于要求 {case.plan_clearance:.3f} m。",
                         times[distances.index(closest)])
             elif distances[1] <= sweep/2:
-                unknown.append(f"吊物 / {label} 区间水平净距待核")
+                unknown.append(f"{body} / {label} 区间水平净距待核")
         boom_sides, mutual_gap = geometry.boom_gaps(hooks)
         for j, movement in enumerate(movements):
             for label, gap in zip(geometry.boom_labels[j], boom_sides[j]):
@@ -597,8 +858,42 @@ def assess_route(case, repo, chart_cache, options, *, diagnostics=False, geometr
         for segment, samples in zip(segments, route_samples):
             bounds, witness = samples[j]
             check_chart(crane, tag, gross, rows, radii, bucket_check, bounds, witness, segment, diagnostics)
-    return (case.model_copy(update={"cranes": tuple(cranes)}),
-            dict(shares=shares, loads=loads, segments=segments, clearance=critical))
+    result = dict(shares=shares, loads=loads, segments=segments, clearance=critical)
+    if beam:
+        result["beam"] = beam
+        # 梁的额定载荷与路径无关，候选比较完成后再给最终线路标注。
+        if not require_clearance and beam["side_pending"]:
+            reason = "侧面下索及附件与吊物净距待核"
+            for seg in segments:
+                seg["unknown"].append(reason)
+                if diagnostics:
+                    seg.setdefault("evidence", {})[reason] = dict(
+                        text="仅核对了下索中心线，请填写下索及附件最大包络半径。", progress=None)
+        for check in beam.get("bars", [beam]):
+            if require_clearance or check["status"] == "满足":
+                continue
+            missing = check["rating"] is None
+            reason = check.get("name","平衡梁") + ("额定载荷待核" if missing else "额定载荷超限")
+            text = f"梁下计算载荷 {check['demand']:.3f} t，" + (
+                "未提供当前吊点布置的额定载荷。" if missing else f"超过额定载荷 {check['rating']:.3f} t。")
+            for seg in segments:
+                seg["unknown" if missing else "unsafe"].append(reason)
+                if diagnostics:
+                    seg.setdefault("evidence", {})[reason] = dict(text=text, progress=None)
+    if case.gear and not require_clearance:
+        result["gear"] = transfer_gear_check(case, beam, shares)
+        for row in result["gear"]["rows"]:
+            if row["status"] == "静力未超限":
+                continue
+            missing = row["status"] == "待核"
+            reason = row["slot"] + (" 未选索具，SWL 待核" if missing else " 索具 SWL 超限")
+            detail = ("请从索具库选择或手填单件参数。" if missing else
+                      f"{row['name']} 静拉力取值 {row['demand_t']:.3f} tf，超过 SWL {row['swl_t']:g} t。")
+            for seg in segments:
+                seg["unknown" if missing else "unsafe"].append(reason)
+                if diagnostics:
+                    seg.setdefault("evidence", {})[reason] = dict(text=detail, progress=None)
+    return case.model_copy(update={"cranes": tuple(cranes)}), result
 
 
 def station_shift(crane, obstacles, heading, clearance_m, low, high):
@@ -637,16 +932,17 @@ def candidate_stations(case, heading):
     # the outriggers; the footprint stays fixed throughout each candidate lift.
     c,s = math.cos(heading),math.sin(heading)
     normal = (-s,c)
-    a,b = [world(case.pose(0),lug) for lug in case.lugs]
+    a,b = [world(case.pose(0),lug) for lug in case.hooks]
     sign = 1 if (b[0]-a[0])*normal[0]+(b[1]-a[1])*normal[1]>=0 else -1
     travel = math.dist(case.start[:2], case.end[:2])
     stagger = min(travel, math.dist(a,b), *(cr.footprint_length for cr in case.cranes))/4
+    half_width = case.travel_half_width
     for fraction in (.5,.35,.65):
         mid = [case.start[i]+fraction*(case.end[i]-case.start[i]) for i in (0,1)]
         for margin in (.35,1.5):
             pair = []
             for j,crane in enumerate(case.cranes):
-                offset = (case.width/2+crane.footprint_width/2+case.plan_clearance+margin)*sign*(-1 if j==0 else 1)
+                offset = (half_width+crane.footprint_width/2+case.plan_clearance+margin)*sign*(-1 if j==0 else 1)
                 xy = tuple(mid[i]+offset*normal[i] for i in (0,1))
                 pair.append(crane.model_copy(update={"center":xy,"heading":math.degrees(heading)}))
             yield tuple(pair)
@@ -710,7 +1006,8 @@ def candidate_routes(case, *, boxes=None):
         return
     gate = (lower+upper)/2
     depth = max(abs((x-mid[0])*ux+(y-mid[1])*uy) for box in boxes for x,y in box.corners)
-    reach = depth + math.hypot(case.length,case.width)/2 + 0.35
+    reach = depth + case.sweep_radius + 0.35
+    hooks = case.hooks
     # A yaw allowance from the transverse projection of a rigid vehicle.
     slack_angle = math.degrees(math.asin(min(1,room/case.length)))
     def point(along, across, yaw):
@@ -757,10 +1054,10 @@ def candidate_routes(case, *, boxes=None):
                 # Try either master hook on approach, exchanging roles at the exit.
                 # The other hook follows the rigid body. All chords are rechecked.
                 for master in (0,1):
-                    approach = [interpolate_hook(case.cranes[master],case.lugs[master],
+                    approach = [interpolate_hook(case.cranes[master],hooks[master],
                                                  case.start,entry,j/6) for j in range(1,7)]
                     other = 1-master
-                    departing = [interpolate_hook(case.cranes[other],case.lugs[other],
+                    departing = [interpolate_hook(case.cranes[other],hooks[other],
                                                   exit_pose,case.end,j/6) for j in range(1,6)]
                     yield approach + throat + departing
 
@@ -776,10 +1073,11 @@ def hook_motion_cost(case):
     total = 0.0
     previous = None
     steps = 4*(len(case.route)-1)
+    hooks = case.hooks
     for i in range(steps+1):
         pose = case.pose(i/steps)
         current = []
-        for crane,lug in zip(case.cranes,case.lugs):
+        for crane,lug in zip(case.cranes,hooks):
             x,y = world(pose,lug)
             dx,dy = x-crane.center[0],y-crane.center[1]
             current.append((math.hypot(dx,dy),math.atan2(dy,dx)))
@@ -812,9 +1110,9 @@ class TransferSearchError(ValueError):
 def endpoint_obstruction(case, geometry, poses, hook_pairs):
     """Check endpoint clearance upper bounds shared by every path at these stations."""
     for name, pose, hooks in zip(("起吊", "落位"), poses, hook_pairs):
-        for label, gap in zip(geometry.cargo_labels, geometry.cargo_gaps(pose)):
+        for (body,label), gap in zip(geometry.moving_pairs, geometry.cargo_gaps(pose)):
             if gap <= 0:
-                return f"{name}姿态的吊物与{label}接触或相交。"
+                return f"{name}姿态的{body}与{label}接触或相交。"
         sides, mutual = geometry.boom_gaps(hooks)
         gaps = [(mutual, "A 机起重臂水平投影 / B 机起重臂水平投影")]
         for tag, labels, distances in zip("AB", geometry.boom_labels, sides):
@@ -834,7 +1132,7 @@ def dominated_overload(route, case, loads, chart_columns, incumbent):
     legs = len(route)-1
     for step in range(legs+1):
         pose = route_pose(route, step/legs)
-        for i, (lug, crane) in enumerate(zip(case.lugs, case.cranes)):
+        for i, (lug, crane) in enumerate(zip(case.hooks, case.cranes)):
             radii, capacities = chart_columns[i]
             radius = math.dist(world(pose, lug), crane.center)
             if not radii or radius < radii[0]-1e-9 or radius > radii[-1]+1e-9:
@@ -858,22 +1156,25 @@ def plan_transfer(case, repo, *, diagnostics=False):
         return assess_route(case, repo, chart_cache, options, diagnostics=diagnostics)
     from liftcalc.crane.transfer_search import improve_clearance, lattice_routes
 
-    loads = [(case.mass*share+c.rigging)*case.factor+c.hook
-             for c,share in zip(case.cranes, case.shares())]
+    loads = case.gross_loads(case.shares())
     heading = math.atan2(case.end[1]-case.start[1], case.end[0]-case.start[0])
     best = None
     rejected = {}
     endpoint_poses = case.pose(0), case.pose(1)
-    endpoint_hooks = [tuple(world(pose, lug) for lug in case.lugs) for pose in endpoint_poses]
+    local_hooks = case.hooks
+    endpoint_hooks = [tuple(world(pose, lug) for lug in local_hooks) for pose in endpoint_poses]
     endpoint_reasons = []
     for pose, name in zip(endpoint_poses, ("起吊", "落位")):
-        for index, disk in enumerate(case.obstacles, 1):
-            gap = clearance(case, pose, disk)
-            if gap <= 0:
-                endpoint_reasons.append(f"{name}姿态的吊物与障碍物 {index} 禁入区接触或相交。")
-            elif gap < case.plan_clearance:
-                endpoint_reasons.append(f"{name}姿态的吊物至障碍物 {index} 禁入区的水平净距 {gap:.3f} m，"
-                                        f"小于要求 {case.plan_clearance:.3f} m。")
+        bodies = [("吊物", case, pose)]
+        bodies.extend((label, bar, beam_pose(pose,bar.pose)) for label,bar in case.beam_bodies)
+        for body, shape, position in bodies:
+            for index, disk in enumerate(case.obstacles, 1):
+                gap = clearance(shape, position, disk)
+                if gap <= 0:
+                    endpoint_reasons.append(f"{name}姿态的{body}与障碍物 {index} 禁入区接触或相交。")
+                elif gap < case.plan_clearance:
+                    endpoint_reasons.append(f"{name}姿态的{body}至障碍物 {index} 禁入区的水平净距 {gap:.3f} m，"
+                                            f"小于要求 {case.plan_clearance:.3f} m。")
     if endpoint_reasons:
         raise TransferSearchError(endpoint_reasons)
     charts = [search_chart(crane, choices, repo, chart_cache) for crane, choices in zip(case.cranes, options)]
@@ -921,13 +1222,13 @@ def plan_transfer(case, repo, *, diagnostics=False):
             for step in range(samples+1):
                 progress = step/samples
                 pose = route_pose(route, progress)
-                label = next((label for label, gap in zip(geometry.cargo_labels, geometry.cargo_gaps(pose))
+                label = next((f"{body}与{label}" for (body,label), gap in zip(geometry.moving_pairs, geometry.cargo_gaps(pose))
                               if gap <= 0), None)
                 if label:
-                    rejected.setdefault("collision", f"候选路径 {progress:.1%} 处，吊物与{label}接触或相交。")
+                    rejected.setdefault("collision", f"候选路径 {progress:.1%} 处，{label}接触或相交。")
                     break
                 if incumbent is not None and any(math.dist(world(pose, lug), crane.center) > incumbent + 1e-9
-                                                 for lug, crane in zip(case.lugs, pair)):
+                                                 for lug, crane in zip(local_hooks, pair)):
                     break
             else:
                 rejected_early = False
@@ -962,6 +1263,6 @@ def plan_transfer(case, repo, *, diagnostics=False):
         raise TransferSearchError(tuple(rejected.values()) or ("本次搜索没有生成可校核的路径候选。",))
     _, path, result, geometry = best
     path, result = improve_clearance(path, result, repo, chart_cache, geometry=geometry)
-    if diagnostics:
-        result = analyze(path, repo, chart_cache=chart_cache, diagnostics=True, geometry=geometry)
+    if diagnostics or case.beam or case.gear:
+        result = analyze(path, repo, chart_cache=chart_cache, diagnostics=diagnostics, geometry=geometry)
     return path, result

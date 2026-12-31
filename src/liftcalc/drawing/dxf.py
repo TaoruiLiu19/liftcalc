@@ -58,7 +58,14 @@ def to_dxf(figure: Figure, out_path: Path) -> Path:
         if isinstance(item, Line):
             modelspace.add_line((item.x1, item.y1), (item.x2, item.y2), dxfattribs=attribs)
         elif isinstance(item, Circle):
-            modelspace.add_circle((item.cx, item.cy), item.r, dxfattribs=attribs)
+            if item.filled:
+                # 两段半圆的中心线半径为 r/2，线宽为 r，内缘收于圆心。
+                modelspace.add_lwpolyline(
+                    [(item.cx - item.r / 2, item.cy, 1), (item.cx + item.r / 2, item.cy, 1)],
+                    format="xyb", close=True, dxfattribs={**attribs, "const_width": item.r},
+                )
+            else:
+                modelspace.add_circle((item.cx, item.cy), item.r, dxfattribs=attribs)
         elif isinstance(item, Polyline):
             points = list(item.points)
             if len(points) < 2:

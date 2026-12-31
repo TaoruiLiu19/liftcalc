@@ -60,8 +60,9 @@ def to_svg(figure: Figure, margin: float = 8.0) -> str:
                 f'stroke-linecap="round" />'
             )
         elif isinstance(item, Circle):
+            fill = stroke if item.filled else "none"
             parts.append(
-                f'<circle cx="{item.cx:.3f}" cy="{-item.cy:.3f}" r="{item.r:.3f}" fill="none" '
+                f'<circle cx="{item.cx:.3f}" cy="{-item.cy:.3f}" r="{item.r:.3f}" fill="{fill}" '
                 f'stroke="{stroke}" stroke-width="{line_width:.2f}" />'
             )
         elif isinstance(item, Polyline):

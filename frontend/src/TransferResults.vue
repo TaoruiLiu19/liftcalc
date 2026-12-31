@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useHost } from "./host"
+const hostBridge = useHost()
 import { computed, nextTick, onMounted, ref } from 'vue'
 import SheetViewer from './SheetViewer.vue'
 import ReportPreview from './ReportPreview.vue'
@@ -102,9 +104,9 @@ async function openSheet(svg: string) {
   await nextTick()
   viewer.value?.open()
 }
-async function save(id: string) {
+async function save(id: string,fmt='dxf') {
   exportError.value = ''
-  try { await window.pywebview!.api.export(id, 'dxf') }
+  try { await hostBridge.api.export(id, fmt) }
   catch (e) { exportError.value = String(e) }
 }
 </script>
@@ -125,13 +127,44 @@ async function save(id: string) {
       <span v-if="issues.length">{{failures.length}} 处不通过 · {{pending.length}} 处待核</span>
       <span v-else>{{plan.poses.length-1}} 段路径 · {{segments.length}} 个校核区间</span>
     </div>
+  </template>
+  <template v-else-if="outcome.status==='unplanned'">
+    <div class="decision" data-status="fail"><strong>本次搜索未生成可用轨迹</strong><span>{{outcome.summary}}</span></div>
+  </template>
+    <details v-if="outcome.gear" class="metric gear-check" :open="outcome.gear.rows.some(r=>r.status!=='静力未超限')">
+      <summary>索具静拉力与 SWL · 已选 {{+outcome.gear.mass_kg.toFixed(4)}} kg · {{outcome.gear.rows.filter(r=>r.status==='超限').length}} 件超限 · {{outcome.gear.rows.filter(r=>r.status==='待核').length}} 件待核</summary>
+      <div class="sling-range"><table>
+        <thead><tr><th>索号</th><th>名称及规格</th><th>自重 / kg</th><th>静拉力 / tf</th><th>SWL / t</th><th>对照</th></tr></thead>
+        <tbody><tr v-for="row in outcome.gear.rows" :key="row.slot" :class="{'single-error':row.status==='超限'}">
+          <td>{{row.slot}}</td><td style="white-space:normal;overflow-wrap:anywhere">{{row.name}}</td>
+          <td>{{row.mass_kg??'—'}}</td><td>{{row.demand_t.toFixed(3)}}</td><td>{{row.swl_t??'—'}}</td><td>{{row.status}}</td>
+        </tr></tbody>
+      </table></div>
+      <p>{{scene.beam?'下索取梁端静拉力，共用梁按各根上限。上索':'直吊索'}}按单根静载对照，未计本索自重对其拉力的影响。动载及挂法折减另核。</p>
+    </details>
+  <template v-if="plan">
+    <section v-if="plan.beam" class="metric">
+      <h3>{{plan.beam.bars?'双机独立吊梁':'共用平衡梁'}} · 额定载荷{{plan.beam.status}}</h3>
+      <p>含梁及下索具的静载合计 {{plan.beam.total.toFixed(2)}} t。幅度与轨迹按吊钩投影 UA、UB 校核。</p>
+      <template v-if="plan.beam.bars">
+        <p v-for="bar in plan.beam.bars" :key="bar.name">{{bar.name}}（P{{bar.pins.join('、P')}}）　梁下计算载荷 {{bar.demand.toFixed(3)}} t · 额定 {{bar.rating==null?'未填写':bar.rating+' t'}} · {{bar.status}}。{{bar.angle?'双肢夹角 '+bar.angle+'°，每肢':'单肢'}}静拉力 {{bar.upper_kn.toFixed(2)}} kN（忽略上索自重）。</p>
+      </template>
+      <div class="sling-range"><table><thead><tr><th>下索</th><th>图示长度 / m</th><th>{{plan.beam.bars?'吊物端 / 梁端静拉力':'吊物端静力可行范围'}} / kN</th></tr></thead>
+        <tbody><tr v-for="(p,i) in plan.beam.lower" :key="i"><td>{{p.tag}} P{{i+1}}</td><td>{{p.length.toFixed(3)}}</td><td>{{p.force_kn!=null?p.force_kn.toFixed(2)+' / '+p.top_kn?.toFixed(2):p.min_kn?.toFixed(2)+' ～ '+p.max_kn?.toFixed(2)}}</td></tr></tbody>
+      </table></div>
+      <template v-if="!plan.beam.bars">
+        <p>单根实际索力取决于刚度、长度误差及调平。各索极值不一定同时出现。</p>
+        <p>梁下计算载荷 {{plan.beam.demand?.toFixed(3)}} t · 当前布置额定载荷 {{plan.beam.rating == null?'未填写':plan.beam.rating+' t'}}。</p>
+      </template>
+      <p>按两机同步、梁与吊物水平计算。梁体强度、吊耳、不同步影响及竖向净距另核。</p>
+    </section>
     <div class="metrics">
       <section v-for="(crane,i) in cranes" :key="crane.name" class="metric">
         <h3>{{crane.name}} 机计算总起重量</h3>
         <div class="metric-value">{{plan.loads[i].toFixed(2)}} <small>t</small></div>
         <p>{{plan.configurations[i].brand}} {{plan.configurations[i].model}} · 起重臂长度 {{plan.configurations[i].boom}} m</p>
         <p>起重性能表工况 {{plan.configurations[i].config}}</p>
-        <p>分担的吊物质量 {{(mass * plan.shares[i]).toFixed(2)}} t（{{(plan.shares[i] * 100).toFixed(1)}}%）</p>
+        <p>{{plan.beam?'分担静载（含梁及下索具）':'分担的吊物质量'}} {{((plan.beam?.total ?? mass) * plan.shares[i]).toFixed(2)}} t（{{(plan.shares[i] * 100).toFixed(1)}}%）</p>
         <p>工作幅度上界 {{up(crane.maxRadius)}} m</p>
         <p>涉及表列工况的最高负荷率
           <b :data-status="crane.peakRatio != null && crane.peakRatio > plan.load_limit ? 'fail' : undefined">
@@ -194,7 +227,7 @@ async function save(id: string) {
       <p v-for="(c,i) in plan.stations" :key="i">{{'AB'[i]}} 机回转中心（{{c.center.map(x=>x.toFixed(2)).join(', ')}}）m · 占地包络长轴方向角 {{c.heading.toFixed(1)}}°</p>
       <p v-for="(p,i) in plan.poses" :key="i">P{{i}}　（{{p.slice(0,2).map(x=>x.toFixed(2)).join(', ')}}）m · 吊物纵轴方向角 {{p[2].toFixed(1)}}°</p>
     </details>
-    <h3 class="drawings-heading">图纸</h3>
+    <h3 class="drawings-heading">图纸　<button v-if="outcome.report_id && drawings.length" @click="save(outcome.report_id,'zip')">整套 ZIP</button></h3>
     <div class="sheets">
       <section v-for="d in drawings" :key="d.id" class="metric" :class="{trajectory:d.kind==='trajectory'}">
         <header><h4>{{d.title}}</h4><button type="button" @click="save(d.id)">导出 DXF</button></header>
@@ -207,7 +240,7 @@ async function save(id: string) {
   </template>
 
   <template v-else-if="outcome.status==='unplanned'">
-    <div class="decision" data-status="fail"><strong>本次搜索未生成可用轨迹</strong><span>{{outcome.summary}}</span></div>
+
     <div class="inspection">
       <section class="route"><h3>起吊与落位</h3><TransferPlot v-bind="scene" site/></section>
       <section v-if="outcome.reasons.length" class="review"><h3>搜索时记录的阻碍</h3>
@@ -251,4 +284,5 @@ h3{font-size:15px;margin:0 0 10px}h4{font-size:14px;margin:0}
 .sheets .trajectory{grid-column:1/-1}.sheets .paper{margin-top:9px;height:auto;aspect-ratio:420/297;padding:2px}
 .sheets .trajectory .paper{aspect-ratio:auto;height:clamp(250px,56vh,740px)}.sheets .sheet-open{display:block}
 @media(max-width:1050px){.inspection{grid-template-columns:1fr}.issues{max-height:330px}}
+.transfer-output .gear-check>summary{font-size:14px;font-weight:600;line-height:1.5}
 </style>

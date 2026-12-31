@@ -32,3 +32,9 @@ def data_version_of(db_path: Path) -> str:
     with sqlite3.connect(db_path) as conn:
         row = conn.execute("SELECT value FROM meta WHERE key = 'data_version'").fetchone()
     return str(row[0]) if row else ""
+
+
+def catalog_version(pack: Path) -> str:
+    """Stable across checkout line endings and independent of SQLite page ordering."""
+    paths = [pack.parent/"schema.sql", *sorted(pack.rglob("*.csv")), *sorted(pack.rglob("*.yaml"))]
+    return "catalog-" + digest({p.relative_to(pack.parent).as_posix(): p.read_text("utf8") for p in paths})[:16]
