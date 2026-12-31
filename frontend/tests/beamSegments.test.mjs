@@ -1,8 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {estimateGap, lowerGeometry, projectedSpacings, upperGeometry, vertical} from '../src/beamSegments.ts'
+import {attachmentSpan,frameSize,estimateGap, lowerGeometry, projectedSpacings, upperGeometry, vertical} from '../src/beamSegments.ts'
 
 const close=(x,y)=>assert.ok(Math.abs(x-y)<1e-8, x+' vs '+y)
+
+test('frame follows each local axis about CG and rounds outwards',()=>{
+  const pins=[{x:2.2502,y:1.7},{x:-2,y:1.7},{x:2.2502,y:-1.7},{x:-2,y:-1.7}]
+  const cg={x:.1,y:-.05}
+  assert.deepEqual(frameSize(pins,cg,false),{length:4.301,width:3.5})
+  assert.deepEqual(frameSize(pins,cg,true),{length:3.5,width:4.301})
+  close(attachmentSpan(pins,cg,false,6),4.2502)
+  close(attachmentSpan(pins,cg,true,5),3.4)
+  close(attachmentSpan(pins,cg,false,4),4)
+})
+
+test('one gap gives different lower lengths on top and side',()=>{
+  const pins=[{x:1,y:1,z:1.25},{x:1,y:1.65,z:0}]
+  const rows=lowerGeometry(pins,pins.map(p=>({...p,z:1.25+.8})),{x:6,y:3},1.25,0)
+  close(rows[0].length,.8)
+  close(rows[1].length,2.05)
+})
 
 test('T1 controls elevation, not the other leg lengths',()=>{
   const points=[{x:2,y:1.2,z:1},{x:2,y:-1.5,z:1}]

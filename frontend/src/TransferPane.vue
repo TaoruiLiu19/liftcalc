@@ -393,8 +393,8 @@ const craneLabels=['起重臂水平投影包络半宽 / m','主吊钩组质量 /
           <h3>共用平衡梁 · 两上四下</h3>
           <p class="muted">梁框与吊物长宽方向一致。所有坐标以吊物形心为原点。梁下四处连接点自动对准 P1 至 P4，各下一根垂直吊索。</p>
           <div class="four">
-            <NumberEntry v-model="form.beam.length" label="梁框长 / m" :min=".000001" :attempted="attempted"/>
-            <NumberEntry v-model="form.beam.width" label="梁框宽 / m" :min=".000001" :attempted="attempted"/>
+            <NumberEntry v-model="form.beam.length" label="框架梁长度 / m" :min=".000001" :attempted="attempted"/>
+            <NumberEntry v-model="form.beam.width" label="框架梁宽度 / m" :min=".000001" :attempted="attempted"/>
             <NumberEntry v-model="form.beam.mass" label="梁自重 / t" :min=".000001" :attempted="attempted"/>
             <NumberEntry v-model="form.beam.rating" label="本布置额定载荷 / t（选填）" optional :min=".000001" :attempted="attempted"/>
             <NumberEntry v-for="(_,i) in form.beam.center" :key="'c'+i" v-model="form.beam.center[i]" :label="'梁中心 '+ 'XY'[i]+' / m'" :attempted="attempted"/>
@@ -411,6 +411,7 @@ const craneLabels=['起重臂水平投影包络半宽 / m','主吊钩组质量 /
           </div>
           </template>
           <div class="four">
+            <NumberEntry v-model="form.beam.rise" label="货物上表面至梁中心高度 / m（图示）" :min=".000001" :attempted="attempted"/>
             <NumberEntry v-model="form.beam.envelope_radius_mm" label="下索及附件包络半径 / mm（选填）" optional :min=".000001" :attempted="attempted"/>
           </div>
           <p class="muted">请核对实梁连接孔位和本布置额定载荷。未填额定载荷或侧吊未填附件包络半径时标为待核。梁体强度、吊耳、稳定性和不同步影响另核。</p>
@@ -498,7 +499,6 @@ const craneLabels=['起重臂水平投影包络半宽 / m','主吊钩组质量 /
               <summary>图纸示意尺寸（选填）</summary>
               <div class="pair">
                 <NumberEntry v-model="form.bottom" label="图示吊物底面离地高度 / m" :min="0" optional :attempted="attempted"/>
-                <NumberEntry v-if="useBeam" v-model="form.beam.rise" label="图示顶面至梁中心 / m" :min=".000001" :attempted="attempted"/>
                 <template v-for="(c,i) in form.cranes" :key="i">
                 <NumberEntry v-if="!independent || !form.bars[i].twin" v-model="c.sling_height"
                   :label="'AB'[i]+' 机图示'+(useBeam?'梁中心':'顶面')+'至吊钩中心距离 / m'" :min=".000001" optional :attempted="attempted"/>
