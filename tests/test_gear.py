@@ -94,7 +94,7 @@ def test_layout_and_reports(repo,kind,count,basket,direction):
         assert summary["gear"]["rows"][0]["demand_t"]>0
     report=api.report(out["id"])
     assert "测试钢丝绳" in report
-    assert "下段高度（货物顶面至梁下挂点）" in report
+    assert "梁底至货物上表面净高（按下挂点平面）" in report
     assert "上段高度（梁上吊点至钩心）" in report
 
 

@@ -110,10 +110,10 @@ def load_section(load):
         rows.extend([("布置与连接",beam["label"]),("单根梁长 × 宽 × 上下挂点高差 / m",
             " × ".join(number(spec[k]) for k in ("length_m","width_m","height_m"))),
             ("单根梁质量",number(beam["mass_t"]/spec["count"]," t")),
-            ("下段高度（货物顶面至梁下挂点）",number(beam["rise_m"]-spec["height_m"]," m")),
+            ("梁底至货物上表面净高（按下挂点平面）",number(beam["rise_m"]-spec["height_m"]," m")),
             ("上段高度（梁上吊点至钩心）",number(load["sling_height_m"]-beam["rise_m"]," m"))])
         if spec["kind"]!="frame":
-            rows.append(("下挂孔选用间距",number(spec["lower_span_m"]," m")))
+            rows.append(("梁下连接点计算跨度（沿梁长，需核对实梁）",number(spec["lower_span_m"]," m")))
         if spec["count"]==2:
             rows.append((f"两梁上 / 下挂点间距（沿 {'Y' if spec['direction']=='x' else 'X'} 轴）",number(spec["upper_spacing_m"]," m")+" / "+number(spec["spacing_m"]," m")))
         for i,band in enumerate(beam.get("bands",[]),1):

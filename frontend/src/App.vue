@@ -42,7 +42,7 @@ import RiggingHeight from './RiggingHeight.vue'
 import { riggingRise, type RiggingMeasurement } from './riggingHeight'
 import GearPicker from './GearPicker.vue'
 import SegmentSummary from './SegmentSummary.vue'
-import {estimateGap,lowerGeometry,projectedSpacings,run,upperGeometry,vertical,type Segment,type LowerMode,type UpperMode} from './beamSegments'
+import {attachmentSpan,frameSize,estimateGap,lowerGeometry,projectedSpacings,run,upperGeometry,vertical,type Segment,type LowerMode,type UpperMode} from './beamSegments'
 const segment=ref<Segment>('lower')
 const segmentTabs=ref<HTMLElement>()
 function selectSegment(value:Segment){
@@ -92,7 +92,7 @@ const form = reactive({
   gear: {} as Record<string,Gear>, extraMass:'0',
   beamKind: seed.single?.useBeam&&!seed.single?.beamKind?'legacy':'frame',
   beamCount:1,beamDirection:'x',connection:'surface',beamLength:'6',beamWidth:'3.4',beamHeight:'0.25',
-  lowerSpan:'4.8',autoSpacing:true,topSpacing:'3',beamSpacing:'3',bandA:'2.4',bandB:'-2.4',
+  lowerSpan:'',autoSpacing:true,topSpacing:'3',beamSpacing:'3',bandA:'2.4',bandB:'-2.4',
   equalLegs: !seed.single,
   legLength: '' as number | '',
   upperSpan: '' as number | '',
@@ -189,10 +189,18 @@ const beamCount=computed(()=>form.beamKind==='small'?Number(form.beamCount):1)
 const cross=computed(()=>form.beamKind!=='legacy'&&form.beamDirection==='y')
 const bars=computed(()=>form.useBeam&&!legacyBeam.value&&form.beamKind!=='frame')
 const basket=computed(()=>form.useBeam&&!legacyBeam.value&&form.connection==='basket')
+// Fixed stations from existing projects stay in force until explicitly reset.
+const span=computed<number>(()=>form.lowerSpan!=='' ? +form.lowerSpan :
+  attachmentSpan(pins.value,cg.value,cross.value,+form.beamLength))
+const coverage=computed(()=>frameSize(pins.value,cg.value,cross.value))
+function fitFrame(){
+  form.beamLength=String(coverage.value.length)
+  form.beamWidth=String(coverage.value.width)
+}
 const layout=computed(()=>!form.useBeam||legacyBeam.value?undefined:{
   kind:form.beamKind,connection:form.connection,direction:cross.value?'y':'x',
   count:beamCount.value,length_m:+form.beamLength,width_m:+form.beamWidth,height_m:+form.beamHeight,
-  lower_span_m:bars.value?+form.lowerSpan:+form.beamLength,spacing_m:beamCount.value===2&&!form.autoSpacing?+form.beamSpacing:0,
+  lower_span_m:bars.value?span.value:+form.beamLength,spacing_m:beamCount.value===2&&!form.autoSpacing?+form.beamSpacing:0,
   ...(beamCount.value===2?(form.autoSpacing?{auto_spacing:true}:{upper_spacing_m:+form.topSpacing}):{}),
 })
 const pins=computed(()=>basket.value?[+form.bandA,+form.bandB,+form.bandA,+form.bandB].map((v,i)=>{
@@ -209,7 +217,7 @@ function sizeForDirection(){
   const fmt=(v:number)=>String(+v.toFixed(4))
   form.beamLength=fmt(u);form.beamWidth=form.beamKind==='frame'?fmt(v+.4):'0.25'
   form.beamSpacing=fmt(v);form.topSpacing=fmt(v)
-  form.upperSpan=+fmt(.6*u);form.lowerSpan=fmt(.8*u)
+  form.upperSpan=+fmt(.6*u);form.lowerSpan=''
   presetSize=true
 }
 function presetBands(){
@@ -222,8 +230,8 @@ function presetBands(){
 function setDefaults(){
   sizeForDirection()
   form.beamHeight='0.25'
-  form.lowerMode=sharedHole.value?'estimate':'gap'
-  form.lowerGap='0.55'
+  // Changing the beam does not change a directly specified cargo clearance.
+  form.lowerMode='gap'
   presetBands()
   presetPins('top')
 }
@@ -252,10 +260,9 @@ const estimateUpper=computed(()=>layout.value&&form.upperMode!=='total'
 watch(beamCount,()=>{
   if(!layout.value)return
   if(form.lowerMode==='estimate'&&!sharedHole.value)form.lowerMode='gap'
-  else if(sharedHole.value&&form.lowerMode==='gap'&&+form.lowerGap===.55)form.lowerMode='estimate'
 })
 const lowerHoles=computed(()=>pins.value.map((p,i)=>bars.value
-  ? xy((i%2?-1:1)*(+form.lowerSpan)/2,centers.value[+(i>=2)]??0) : {x:p.x,y:p.y}))
+  ? xy((i%2?-1:1)*span.value/2,centers.value[+(i>=2)]??0) : {x:p.x,y:p.y}))
 const suggestedGap=computed(()=>sharedHole.value?estimateGap(pins.value,lowerHoles.value,halfHeight.value):0)
 const lowerDistance=computed(()=>{
   switch(form.lowerMode){
@@ -268,6 +275,11 @@ const lowerDistance=computed(()=>{
     }
     default: return +form.lowerGap
   }
+})
+// Editing the displayed gap always switches from a derived/legacy datum to direct input.
+const gapInput=computed({
+  get:()=>form.lowerMode==='gap'?form.lowerGap:String(+lowerDistance.value.toFixed(9)),
+  set:(value:string|number)=>{form.lowerGap=String(value);form.lowerMode='gap'},
 })
 const beamRise=computed(()=>layout.value?lowerDistance.value + +form.beamHeight : form.useBeam?+form.beamRise:0)
 const upperDistance=computed<number>(()=>{
@@ -289,7 +301,7 @@ const spacing=computed(()=>{
     d:cross.value?p.x-cg.value.x:p.y-cg.value.y,
     h:+form.beamHeight, r:1+2*(+form.beamMass)/+form.payload,
     pinDepth:halfHeight.value-p.z,
-    lowerRun:Math.abs((cross.value?p.y-cg.value.y:p.x-cg.value.x)-(+form.lowerSpan)/2),
+    lowerRun:Math.abs((cross.value?p.y-cg.value.y:p.x-cg.value.x)-span.value/2),
     lowerMode:form.lowerMode,
     lowerValue:form.lowerMode==='length'?+form.lowerLength:form.lowerMode==='rise'?+form.beamRise:+form.lowerGap,
     upperRun:+form.upperSpan/2,
@@ -379,9 +391,9 @@ const lowerInputIssue=computed(()=>{
   if(!v)return ''
   if(beamIssue.value)return beamIssue.value
   if(pins.value.length!==4)return '请指定四个吊点。'
-  if(bars.value&&!(v.lower_span_m>0&&v.lower_span_m<=v.length_m))return '下孔间距须为正且不超过梁长。'
-  if(beamCount.value===2&&!coupled.value&&!(v.spacing_m>v.width_m))return '两梁下孔间距须大于梁宽。'
-  if(!(lowerDistance.value>0))return form.lowerMode==='length'?'T1 长度不足以使梁下挂点高于货物顶面。':'梁下挂点须高于货物顶面，请核对下段高度。'
+  if(bars.value&&!(v.lower_span_m>0&&v.lower_span_m<=v.length_m))return '梁下连接点无法布置，请核对梁长及货物挂点。'
+  if(beamCount.value===2&&!coupled.value&&!(v.spacing_m>v.width_m))return '两梁下缘中心距须大于梁宽。'
+  if(!(lowerDistance.value>0))return form.lowerMode==='length'?'T1 长度不足以使梁下挂点高于货物顶面。':'梁底至货物上表面净高须大于零。'
   const spanX=cross.value?v.width_m:v.length_m, spanY=cross.value?v.length_m:v.width_m
   if(!bars.value&&pins.value.some(p=>Math.abs(p.x-cg.value.x)>spanX/2+1e-7||Math.abs(p.y-cg.value.y)>spanY/2+1e-7))return '框架梁外形未覆盖全部下挂点，请调整梁长、梁宽或吊点。'
   if(basket.value&&(!(form.bandA!==''&&form.bandB!=='')||Math.max(Math.abs(+form.bandA),Math.abs(+form.bandB))>(cross.value?halfDepth.value:halfLength.value)))return '请在货物范围内填写两道托底带位置。'
@@ -688,19 +700,24 @@ async function save(fmt: string) {
             </div>
             <template v-if="!legacyBeam">
               <div class="pair">
-                <label>梁长 / m<input type="number" step="any" required v-model="form.beamLength"/></label>
-                <label>梁宽 / m<input type="number" step="any" required v-model="form.beamWidth"/></label>
+                <label>{{bars?'梁长':'框架梁长度'}} / m<input type="number" min="0.000001" step="any" required v-model="form.beamLength"/></label>
+                <label>{{bars?'梁宽':'框架梁宽度'}} / m<input type="number" min="0.000001" step="any" required v-model="form.beamWidth"/></label>
                 <template v-if="beamCount===2">
                   <label>两梁间距<select v-model="form.autoSpacing"><option :value="true">对称悬挂估算</option><option :value="false">实测投影间距</option></select></label>
                   <template v-if="!form.autoSpacing">
                     <label>两梁上耳间距 / m<input type="number" step="any" required v-model="form.topSpacing"/></label>
-                    <label>两梁下孔间距 / m<input type="number" step="any" required v-model="form.beamSpacing"/></label>
+                    <label>两梁下缘中心距 / m<input type="number" step="any" required v-model="form.beamSpacing"/></label>
                   </template>
                 </template>
 
               </div>
-              <p v-if="beamCount===2&&form.autoSpacing" class="muted">要求四点同高、关于重心对称，按等重梁及上下挂点中点作为梁重心。<span v-if="!coupledIssue&&previewSlingHeight>beamRise">两梁上耳间距 {{(spacing.upper[0]*2).toFixed(3)}} m，下孔间距 {{(spacing.lower[0]*2).toFixed(3)}} m，须核实实梁姿态。</span></p>
-              <p class="muted">{{beamCount}} 根合计 {{(+form.beamMass*beamCount).toFixed(3)}} t。{{bars?'下索分别连接选用挂孔，按各根独立受拉计算。':'四角独立等长上索分别汇入吊钩，下索竖直。'}}梁系中心按吊物重心投影对齐。</p>
+              <button v-if="!bars" type="button" :disabled="!(coverage.length>0&&coverage.width>0)" @click="fitFrame">按挂点范围填入长宽 · {{coverage.length}} × {{coverage.width}} m</button>
+              <label>梁底至货物上表面净高 / m
+                <input type="number" step="any" min="0.000001" required v-model="gapInput"/>
+              </label>
+              <p class="muted">梁底按下挂点平面计。<template v-if="form.lowerMode!=='gap'">当前为{{form.lowerMode==='length'?'下索长度反算值':form.lowerMode==='rise'?'原上吊点高度换算值':'夹角估算值'}}，改填后固定净高。</template></p>
+              <p v-if="beamCount===2&&form.autoSpacing" class="muted">要求四点同高、关于重心对称，按等重梁及上下挂点中点作为梁重心。<span v-if="!coupledIssue&&previewSlingHeight>beamRise">两梁上耳间距 {{(spacing.upper[0]*2).toFixed(3)}} m，下缘中心距 {{(spacing.lower[0]*2).toFixed(3)}} m，须核实实梁姿态。</span></p>
+              <p class="muted">{{beamCount}} 根合计 {{(+form.beamMass*beamCount).toFixed(3)}} t。{{bars?'各根下索独立受拉。':'四角独立等长上索分别汇入吊钩，下索竖直。'}}梁系中心按吊物重心投影对齐。</p>
               <button type="button" @click="setDefaults">按吊物尺寸重置布置</button>
               <div class="segment-tabs pair" ref="segmentTabs" role="group" aria-label="分段选配">
                 <button v-for="s in stages" type="button" :key="s.key" :aria-pressed="segment===s.key"
@@ -725,25 +742,19 @@ async function save(fmt: string) {
               </template>
               <template v-else>
               <label>货物连接方式<select v-model="form.connection"><option value="surface">表面挂点</option><option value="basket">托底</option></select></label>
-              <label v-if="bars">选用下孔间距 / m<input type="number" step="any" required v-model="form.lowerSpan"/></label>
-              <label>下段确定方式<select v-model="form.lowerMode">
-                <option v-if="sharedHole" value="estimate">按共孔下索夹角估算</option>
-                <option value="gap">输入下段竖向高度</option>
-                <option value="length">按下索 T1 长度反算</option>
-                <option value="rise">输入货物顶面至梁上吊点高度</option>
-              </select></label>
-              <label v-if="form.lowerMode==='gap'">货物顶面至梁下挂点 / m<input type="number" step="any" required v-model="form.lowerGap"/></label>
-              <label v-if="form.lowerMode==='rise'">顶面至上吊点 / m<input type="number" step="any" required v-model="form.beamRise"/></label>
-              <template v-if="form.lowerMode==='length'">
-                <label>下索 T1 长度 / m<input type="number" step="any" required v-model="form.lowerLength"/></label>
-                <p class="muted">由 T1 反算挂点高度，T2～T4 各自按端点计算。</p>
+              <template v-if="bars">
+                <p class="muted" v-if="form.lowerSpan!==''">沿用原工程的梁下连接位置。<button type="button" @click="form.lowerSpan=''">改为自动布置</button></p>
+                <p class="muted" v-else>梁下连接点按货物挂点沿梁长方向的平均偏距对称布置，最远到梁端。请核对实梁连接位置。</p>
               </template>
-              <p v-if="form.lowerMode==='estimate'" class="muted">按每根下索偏离竖直不超过 30° 估算，仍须核对净空。</p>
-              <p v-if="lowerRows.length" class="hint" :class="{'single-error':lowerSpread!==null&&lowerSpread>60+1e-9}">
-                下段高 {{lowerDistance.toFixed(3)}} m
-                <template v-if="lowerSpread!==null"> · 共孔夹角 {{lowerSpread.toFixed(2)}}°{{lowerSpread>60+1e-9?'，超过 60°。':''}}</template>
+              <p v-if="lowerSpread!==null" class="hint" :class="{'single-error':lowerSpread>60+1e-9}">
+                共孔夹角 {{lowerSpread.toFixed(2)}}°{{lowerSpread>60+1e-9?'，超过 60°。':''}}
               </p>
-              <button type="button" v-if="lowerSpread!==null&&lowerSpread>60+1e-9&&suggestedGap>0" @click="form.lowerMode='estimate'">改用估算高度 {{suggestedGap.toFixed(3)}} m</button>
+              <button type="button" v-if="sharedHole&&suggestedGap>0" @click="gapInput=suggestedGap">填入按夹角估算的净高 {{suggestedGap.toFixed(3)}} m</button>
+              <details :open="form.lowerMode==='length'">
+                <summary>已知下索长度，反算净高</summary>
+                <label>下索 T1 长度 / m<input type="number" min="0" step="any" v-model="form.lowerLength" @input="form.lowerMode='length'"/></label>
+                <p class="muted">输入 T1 长度后自动反算，T2～T4 仍按各自端点计算。</p>
+              </details>
               <div class="pair" v-if="basket">
                 <label>托底带 B1 · {{cross?'Y':'X'}} / m<input type="number" step="any" required v-model="form.bandA"/></label>
                 <label>托底带 B2 · {{cross?'Y':'X'}} / m<input type="number" step="any" required v-model="form.bandB"/></label>
@@ -786,7 +797,7 @@ async function save(fmt: string) {
           <template v-if="layout">
             <p v-if="inputIssue" class="hint single-error" role="alert">{{inputIssue}}</p>
             <p v-else class="hint">顶面至钩心 {{previewSlingHeight.toFixed(3)}} m<br>
-              下段 {{lowerDistance.toFixed(3)}} + 梁高差 {{(+form.beamHeight).toFixed(3)}} + 上段 {{upperDistance.toFixed(3)}} m</p>
+              净高 {{lowerDistance.toFixed(3)}} + 梁高差 {{(+form.beamHeight).toFixed(3)}} + 上段 {{upperDistance.toFixed(3)}} m</p>
           </template>
           <p v-else-if="inputIssue && (!slingMissing || byLength)" class="hint single-error">{{inputIssue}}</p>
           <details>

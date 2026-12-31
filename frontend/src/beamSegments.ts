@@ -6,6 +6,19 @@ export type Segment = 'lower'|'upper'
 export type LowerMode = 'rise'|'gap'|'length'|'estimate'
 export type UpperMode = 'total'|'gap'|'length'|'estimate'
 
+// Symmetric attachments about the hook axis. Keep both stations on the beam.
+export function attachmentSpan(points:XY[],origin:XY,cross:boolean,length:number) {
+  const axis=cross?'y':'x'
+  if(points.length!==4)return 0
+  return Math.min(length,points.reduce((sum,p)=>sum+Math.abs(p[axis]-origin[axis]),0)/2)
+}
+
+// Smallest centred rectangle covering all lower attachments, rounded outwards.
+export function frameSize(points:XY[],origin:XY,cross:boolean) {
+  const cover=(k:keyof XY)=>Math.ceil(2000*Math.max(0,...points.map(p=>Math.abs(p[k]-origin[k])))-1e-9)/1000
+  return {length:cover(cross?'y':'x'),width:cover(cross?'x':'y')}
+}
+
 export function run(a:XY,b:XY) {
   return Math.hypot(a.x-b.x,a.y-b.y)
 }

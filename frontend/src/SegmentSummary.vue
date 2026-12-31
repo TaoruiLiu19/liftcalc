@@ -28,7 +28,7 @@ defineEmits<{choose:[segment:Segment]}>()
       </span>
       <span v-if="s.issue" class="single-error">{{s.issue}}</span>
       <template v-else>
-        <span>{{s.key==='lower'?'货物顶面至下挂点':'上吊点至钩心'}} {{s.height.toFixed(3)}} m</span>
+        <span>{{s.key==='lower'?'梁底至货物上表面净高':'上吊点至钩心'}} {{s.height.toFixed(3)}} m</span>
         <span class="lengths"><span v-for="r in s.rows" :key="r.id">{{r.id}}　{{r.length.toFixed(3)}} m</span></span>
       </template>
     </button>
