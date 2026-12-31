@@ -41,6 +41,7 @@ CREATE TABLE crane_config (
   name          TEXT NOT NULL,
   boom_len      REAL NOT NULL,
   counterweight REAL,
+  chart_note    TEXT,
   UNIQUE (model_id, name, boom_len)
 );
 

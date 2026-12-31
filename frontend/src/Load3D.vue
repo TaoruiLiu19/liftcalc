@@ -11,6 +11,13 @@ const props = withDefaults(
     inset?: number
     pins?: {x:number; y:number; z:number}[]
     beamRise?: number
+    joins?: {x:number;y:number;z:number}[]
+    bars?: {x:number;y:number}[][]
+    smallBar?: boolean
+    frame?: boolean
+    basket?: boolean
+    equal?: boolean
+    upper?: {x:number;y:number}[]
     weight?: number
   }>(),
   { cg: () => ({ x: 0, y: 0, z: 0 }), slingHeight: 3.2, inset: 0, weight: 0 },
@@ -40,7 +47,7 @@ const model = computed(() => {
   const hy = B / 2
   const hz = H / 2
   const inset = props.inset
-  const apex = { x: props.cg.x, y: props.cg.y, z: hz + props.slingHeight }
+  const apex = { x: props.equal?0:props.cg.x, y: props.equal?0:props.cg.y, z: hz + props.slingHeight }
   const lugs = props.pins ?? [
     { x: hx - inset, y: hy - inset, z: hz },
     { x: -(hx - inset), y: hy - inset, z: hz },
@@ -51,7 +58,8 @@ const model = computed(() => {
   const axis = Math.max(hx, hy) * 1.85 + 0.3
   const axisZ = Math.max(apex.z,hz+(props.beamRise || 0)) + 0.9
 
-  const pts = [...lugs, ...lugs.map((p) => ({ ...p, z: axisZ })), ...corners, { x: axis, y: 0, z: 0 }, { x: 0, y: axis, z: 0 }, { x: 0, y: 0, z: axisZ }]
+  const atBeam=(p:{x:number;y:number})=>({...p,z:hz+(props.beamRise||0)})
+  const pts = [...(props.joins??[]),...(props.bars??[]).flat().map(atBeam),...(props.upper??[]).map(atBeam),...lugs, ...lugs.map((p) => ({ ...p, z: axisZ })), ...corners, { x: axis, y: 0, z: 0 }, { x: 0, y: axis, z: 0 }, { x: 0, y: 0, z: axisZ }]
   const projected = pts.map((p) => project(p.x, p.y, p.z))
   const us = projected.map((p) => p[0])
   const vs = projected.map((p) => p[1])
@@ -83,10 +91,18 @@ const model = computed(() => {
   const origin = at({ x: 0, y: 0, z: 0 })
   const cg = at({ x: props.cg.x, y: props.cg.y, z: props.cg.z })
   const hook = at(apex)
-  const slings = lugs.map(lug => ({
-    a:hook, b:at({...lug,z:hz+(props.beamRise || 0)}), lug:at(lug),
+  const beams=props.bars?.map(line=>line.map((p,i)=>{
+    const q=at({...p,z:i<2?hz+(props.beamRise||0):(props.joins?.[0].z??hz)})
+    return q.x+','+q.y
+  }).join(' '))??[]
+  const frameTop=lugs.map(p=>at(atBeam(p)))
+  const bands = props.basket?[0,1].map(i=>[lugs[i],{...lugs[i],z:-hz},{...lugs[i+2],z:-hz},lugs[i+2]].map(p=>{const q=at(p);return q.x+','+q.y}).join(' ')):[]
+  const slings = lugs.map((lug,i) => ({
+    a:hook, b:at(props.joins?.[i]??atBeam(lug)), lug:at(lug),
     angle: Math.atan2(lug.y-props.cg.y,lug.x-props.cg.x),
   }))
+  const upperLegs = props.upper?.map(q=>({a:hook,b:at({...q,z:hz+(props.beamRise||0)})})) ?? slings
+  const topRing=frameTop.map((p,i)=>({p,a:slings[i].angle})).sort((a,b)=>a.a-b.a).map(({p})=>p.x+','+p.y).join(' ')
   const ring = [...slings].sort((a,b)=>a.angle-b.angle).map(s=>s.b)
   const beam = ring.map(b=>`${b.x},${b.y}`).join(' ')
   const axes = [
@@ -105,7 +121,7 @@ const model = computed(() => {
   ]
 
   // 在屏幕坐标内给编号留位，避开吊物、梁、索及已放置的编号。
-  const strokes = [...edges, ...axes, ...slings, {a:hook,b:cg},
+  const strokes = [...edges, ...axes, ...upperLegs, {a:hook,b:cg},
     ...slings.map(s=>({a:s.b,b:s.lug})), ...ring.map((a,i)=>({a,b:ring[(i+1)%ring.length]}))]
   const pinLabels: {x:number; y:number}[] = []
   if (props.pins) for (const {lug} of slings) {
@@ -123,7 +139,7 @@ const model = computed(() => {
     })
     pinLabels.push(position ?? candidates[0])
   }
-  return { box, edges, axes, slings, beam, pinLabels, hook, cg, origin, labels, scale, L, B, H, hx, hy, hz }
+  return { topRing,frameTop,beams,bands,box, edges, axes, slings, upperLegs, beam, pinLabels, hook, cg, origin, labels, scale, L, B, H, hx, hy, hz }
 })
 </script>
 
@@ -155,17 +171,27 @@ const model = computed(() => {
           :class="{ hidden: edge.hidden }"
         />
       </g>
-      <line v-if="slingHeight>0" class="plumb" :x1="model.hook.x" :y1="model.hook.y" :x2="model.cg.x" :y2="model.cg.y" />
+      <line v-if="slingHeight>0 && !equal" class="plumb" :x1="model.hook.x" :y1="model.hook.y" :x2="model.cg.x" :y2="model.cg.y" />
       <g v-if="pins" class="sling">
-        <polygon :points="model.beam" fill="none" stroke="#348ba6" stroke-width="5" stroke-linejoin="round" />
+        <line v-for="(s,i) in model.slings" :key="'beamPost'+i"
+          :x1="s.b.x" :y1="s.b.y" :x2="s.b.x" :y2="s.b.y-(model.slings[0].b.y-(model.frameTop[0]?.y??model.slings[0].b.y))"
+          v-show="frame||(!model.beams.length&&upper?.length===4)" style="stroke:#348ba6;stroke-width:3"/>
+        <line v-if="upper?.length===2&&!model.beams.length" :x1="model.upperLegs[0].b.x" :y1="model.upperLegs[0].b.y" :x2="model.upperLegs[1].b.x" :y2="model.upperLegs[1].b.y" style="stroke:#348ba6;stroke-width:5" />
+        <polyline v-for="(line,i) in model.bands" :key="'b'+i" :points="line" style="stroke:#a52526;stroke-width:6;fill:none"/>
+        <polygon v-for="(line,i) in model.beams" :key="'l'+i" :points="line" :fill="smallBar?'#ffdc72':'#a9d4d1'" :stroke="smallBar?'#996a0e':'#006157'" stroke-width="1.8"/>
+        <polygon v-if="frame" :points="model.topRing" fill="none" stroke="#006157" stroke-width="2"/>
+        <line v-for="(p,i) in model.frameTop" v-show="frame" :key="'link'+i" :x1="p.x" :y1="p.y" :x2="model.upperLegs[i]?.b.x" :y2="model.upperLegs[i]?.b.y" style="stroke:#006157;stroke-width:2"/>
+        <polygon v-if="frame" :points="model.beam" fill="none" stroke="#006157" stroke-width="2"/>
+        <polygon v-if="!model.beams.length" :points="model.beam" fill="none" stroke="#348ba6" stroke-width="5" stroke-linejoin="round" />
         <g v-for="(s,i) in model.slings" :key="i">
           <line :x1="s.b.x" :y1="s.b.y" :x2="s.lug.x" :y2="s.lug.y" />
+          <circle v-if="model.beams.length" :cx="s.b.x" :cy="s.b.y" r="3" class="load-pin"/>
           <circle :cx="s.lug.x" :cy="s.lug.y" r="3.5" class="load-pin"/>
         </g>
       </g>
       <g v-if="slingHeight>0" class="sling">
-        <line v-for="(sling, index) in model.slings" :key="index" :x1="sling.a.x" :y1="sling.a.y" :x2="sling.b.x" :y2="sling.b.y" />
-        <circle v-for="(sling, index) in model.slings" :key="`lug-${index}`" :cx="sling.b.x" :cy="sling.b.y"
+        <line v-for="(sling, index) in model.upperLegs" :key="index" :x1="sling.a.x" :y1="sling.a.y" :x2="sling.b.x" :y2="sling.b.y" />
+        <circle v-for="(sling, index) in model.upperLegs" :key="`lug-${index}`" :cx="sling.b.x" :cy="sling.b.y"
           :r="pins ? 4 : 3.5" :class="{ 'load-pin': !pins }" />
         <circle :cx="model.hook.x" :cy="model.hook.y" r="7" class="hook" />
         <text :x="model.hook.x - 12" :y="model.hook.y + 2" text-anchor="end" class="hook-label">吊钩</text>

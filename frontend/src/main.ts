@@ -10,7 +10,7 @@ function mount(initial?:Partial<Draft>) {
   instance=createApp(App)
   instance.provide(bridgeKey,{
     api:{
-      initial,openProject:mount,saveProject:api.save_project,
+      initial,openProject:mount,gear_catalogue:api.gear_catalogue,saveProject:api.save_project,
       models:()=>api.models(),calculate:api.calculate,dxf:api.dxf,report:api.report,export:api.export,
     },
     cadPane:defineAsyncComponent(()=>import('./CadPane.vue')),

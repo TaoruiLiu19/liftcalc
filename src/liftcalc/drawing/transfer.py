@@ -104,6 +104,8 @@ def statics(case, result, corners, *, meta=None):
         for i,(x,y) in enumerate(zip(positions,hook_y)):
             for u in set(map(x_point,case.upper_eyes(i))):
                 fig.add(Line(u,join,x,y,LAYER_RIGGING), Circle(u,join,.92,LAYER_RIGGING))
+                if len(case.upper_eyes(i))>1 and (dist:=math.hypot(x-u,y-join))>3:
+                    dim.arrow(fig,u+.45*(x-u),join+.45*(y-join),(x-u)/dist,(y-join)/dist,layer=LAYER_RIGGING)
             if same_hook and i == 1:
                 break
             fig.add(Circle(x,y,1.5))

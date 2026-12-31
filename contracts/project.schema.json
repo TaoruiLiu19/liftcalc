@@ -149,6 +149,100 @@
       "title": "BalanceBeam",
       "type": "object"
     },
+    "BeamLayout": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "frame",
+            "large",
+            "small"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "count": {
+          "default": 1,
+          "enum": [
+            1,
+            2
+          ],
+          "title": "Count",
+          "type": "integer"
+        },
+        "direction": {
+          "default": "x",
+          "enum": [
+            "x",
+            "y"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "connection": {
+          "default": "surface",
+          "enum": [
+            "surface",
+            "basket"
+          ],
+          "title": "Connection",
+          "type": "string"
+        },
+        "length_m": {
+          "exclusiveMinimum": 0,
+          "title": "Length M",
+          "type": "number"
+        },
+        "width_m": {
+          "exclusiveMinimum": 0,
+          "title": "Width M",
+          "type": "number"
+        },
+        "height_m": {
+          "exclusiveMinimum": 0,
+          "title": "Height M",
+          "type": "number"
+        },
+        "lower_span_m": {
+          "exclusiveMinimum": 0,
+          "title": "Lower Span M",
+          "type": "number"
+        },
+        "spacing_m": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Spacing M",
+          "type": "number"
+        },
+        "upper_spacing_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upper Spacing M"
+        },
+        "auto_spacing": {
+          "default": false,
+          "title": "Auto Spacing",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "length_m",
+        "width_m",
+        "height_m",
+        "lower_span_m"
+      ],
+      "title": "BeamLayout",
+      "type": "object"
+    },
     "CaseMeta": {
       "additionalProperties": false,
       "properties": {
@@ -483,6 +577,34 @@
       "title": "Editor",
       "type": "object"
     },
+    "Gear": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "mass_kg": {
+          "minimum": 0,
+          "title": "Mass Kg",
+          "type": "number"
+        },
+        "swl_t": {
+          "exclusiveMinimum": 0,
+          "title": "Swl T",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "mass_kg",
+        "swl_t"
+      ],
+      "title": "Gear",
+      "type": "object"
+    },
     "IndependentBeams": {
       "additionalProperties": false,
       "properties": {
@@ -656,6 +778,32 @@
             }
           ],
           "default": null
+        },
+        "gear": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Gear"
+          },
+          "maxProperties": 10,
+          "title": "Gear",
+          "type": "object"
+        },
+        "equal_legs": {
+          "default": false,
+          "title": "Equal Legs",
+          "type": "boolean"
+        },
+        "leg_length_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Leg Length M"
         }
       },
       "title": "LoadModel",
@@ -681,6 +829,24 @@
         "transfer"
       ],
       "title": "RailInput",
+      "type": "object"
+    },
+    "Review": {
+      "additionalProperties": false,
+      "properties": {
+        "supports": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Supports"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "Review",
       "type": "object"
     },
     "SingleInput": {
@@ -837,6 +1003,17 @@
           ],
           "default": null
         },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Review"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "dual": {
           "anyOf": [
             {
@@ -878,6 +1055,30 @@
     "SpreaderModel": {
       "additionalProperties": false,
       "properties": {
+        "layout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BeamLayout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "upper_span_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upper Span M"
+        },
         "mass_t": {
           "exclusiveMinimum": 0,
           "title": "Mass T",
@@ -941,6 +1142,62 @@
         "z"
       ],
       "title": "SpreaderPoint",
+      "type": "object"
+    },
+    "Supports": {
+      "additionalProperties": false,
+      "properties": {
+        "span_x": {
+          "exclusiveMinimum": 0,
+          "title": "Span X",
+          "type": "number"
+        },
+        "span_y": {
+          "exclusiveMinimum": 0,
+          "title": "Span Y",
+          "type": "number"
+        },
+        "pad_x": {
+          "exclusiveMinimum": 0,
+          "title": "Pad X",
+          "type": "number"
+        },
+        "pad_y": {
+          "exclusiveMinimum": 0,
+          "title": "Pad Y",
+          "type": "number"
+        },
+        "area": {
+          "exclusiveMinimum": 0,
+          "title": "Area",
+          "type": "number"
+        },
+        "allowable": {
+          "exclusiveMinimum": 0,
+          "title": "Allowable",
+          "type": "number"
+        },
+        "reactions": {
+          "items": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Reactions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "span_x",
+        "span_y",
+        "pad_x",
+        "pad_y",
+        "area",
+        "allowable",
+        "reactions"
+      ],
+      "title": "Supports",
       "type": "object"
     },
     "Transfer": {

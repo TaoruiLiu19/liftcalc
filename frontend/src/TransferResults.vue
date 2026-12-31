@@ -104,9 +104,9 @@ async function openSheet(svg: string) {
   await nextTick()
   viewer.value?.open()
 }
-async function save(id: string) {
+async function save(id: string,fmt='dxf') {
   exportError.value = ''
-  try { await hostBridge.api.export(id, 'dxf') }
+  try { await hostBridge.api.export(id, fmt) }
   catch (e) { exportError.value = String(e) }
 }
 </script>
@@ -211,7 +211,7 @@ async function save(id: string) {
       <p v-for="(c,i) in plan.stations" :key="i">{{'AB'[i]}} 机回转中心（{{c.center.map(x=>x.toFixed(2)).join(', ')}}）m · 占地包络长轴方向角 {{c.heading.toFixed(1)}}°</p>
       <p v-for="(p,i) in plan.poses" :key="i">P{{i}}　（{{p.slice(0,2).map(x=>x.toFixed(2)).join(', ')}}）m · 吊物纵轴方向角 {{p[2].toFixed(1)}}°</p>
     </details>
-    <h3 class="drawings-heading">图纸</h3>
+    <h3 class="drawings-heading">图纸　<button v-if="outcome.report_id && drawings.length" @click="save(outcome.report_id,'zip')">整套 ZIP</button></h3>
     <div class="sheets">
       <section v-for="d in drawings" :key="d.id" class="metric" :class="{trajectory:d.kind==='trajectory'}">
         <header><h4>{{d.title}}</h4><button type="button" @click="save(d.id)">导出 DXF</button></header>

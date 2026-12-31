@@ -74,7 +74,7 @@ def dispatch(request, repo, cache_dir=None):
         raise ValueError("未知的吊装任务")
     cache = None
     if cache_dir is not None:
-        key = digest([1, api.get_version(), case])
+        key = digest([5, api.get_version(), case])
         cache = Path(cache_dir) / (key + ".json.gz")
     if action == "export" and cache and cache.is_file():
         root, ids = _load(api, cache)

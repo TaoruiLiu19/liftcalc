@@ -123,7 +123,17 @@ def load_figure(result: ComputationResult) -> Figure | None:
     if beam:
         lugs = [(p["x"], p["y"], p["z"]) for p in beam["lower"]]
     joints = [(x, y, hz + beam["rise_m"]) for x, y, _ in lugs] if beam else lugs
-    points = [apex, *lugs, *joints]
+    pose = load.get("pose")
+    if pose:
+        apex = pose["apex"]
+        lugs = joints = [s["point"] for s in slings]
+    upper = [(s["x"],s["y"],hz+beam["rise_m"]) for s in slings] if beam else joints
+    from .beam_paths import draw_bands, draw_body, paths
+    outline=[]
+    if beam and beam.get("layout"):
+        joints=beam["joins"]
+        outline=[p for line in paths(beam) for p in line]
+    points = [*outline,apex, *lugs, *joints, *upper, *(pose["corners"] if pose else [])]
     for sx in (-1, 1):
         for sy in (-1, 1):
             for sz in (-1, 1):
@@ -169,6 +179,9 @@ def load_figure(result: ComputationResult) -> Figure | None:
         for sy in (-1, 1)
         for sz in (-1, 1)
     }
+    if pose:
+        corners = {k:frame(*p) for k,p in zip(
+            [(i,j,h) for h in (-1,1) for i,j in ((-1,-1),(1,-1),(1,1),(-1,1))],pose["corners"])}
     # yaw 在 (0°, 90°) 内时，最深（y 轴投影向上最远）的底角被箱体挡住
     hidden = (-1, -1, -1)
     edges = []
@@ -187,7 +200,10 @@ def load_figure(result: ComputationResult) -> Figure | None:
 
     # ---- 吊点、吊索、吊钩 ------------------------------------------------
     hook = frame(*apex)
-    if beam:
+    if beam and beam.get("layout"):
+        draw_body(figure,beam,lambda p:frame(*p))
+        draw_bands(figure,beam,lambda p:frame(*p))
+    elif beam:
         ring = sorted(joints, key=lambda p: math.atan2(p[1]-hook_y, p[0]-hook_x))
         for a, b in zip(ring, ring[1:] + ring[:1]):
             figure.add(Line(*frame(*a), *frame(*b), LAYER_OUTLINE))
@@ -199,6 +215,10 @@ def load_figure(result: ComputationResult) -> Figure | None:
             pin = frame(*lug)
             figure.add(Line(*target, *pin, LAYER_RIGGING), Circle(*pin, .75, LAYER_RIGGING, filled=True))
             labels.append(Text(pin[0]+2, pin[1], f"P{index}", height=2.5, layer=LAYER_NOTE))
+    if len(upper)==2 and not (beam or {}).get("layout"):
+        figure.add(Line(*frame(*upper[0]),*frame(*upper[1])))
+    for point in upper:
+        target = frame(*point)
         figure.add(Line(x1=hook[0], y1=hook[1], x2=target[0], y2=target[1],
                         layer=LAYER_RIGGING),
                    Circle(*target, .85 if beam else .75, LAYER_RIGGING, filled=not beam))
@@ -206,9 +226,9 @@ def load_figure(result: ComputationResult) -> Figure | None:
     labels.append(Text(hook[0]-3.2,hook[1]+1.2,"吊钩",height=2.8,align=ALIGN_RIGHT,layer=LAYER_NOTE))
 
     # ---- 重心 ------------------------------------------------------------
-    cg_point = frame(cg_x, cg_y, cg_z)
+    cg_point = frame(*pose["cg"]) if pose else frame(cg_x, cg_y, cg_z)
     origin = frame(0.0, 0.0, 0.0)
-    if abs(cg_x) + abs(cg_y) + abs(cg_z) > 1e-9:
+    if not pose and abs(cg_x) + abs(cg_y) + abs(cg_z) > 1e-9:
         figure.add(Line(x1=origin[0], y1=origin[1], x2=cg_point[0], y2=cg_point[1],
                         layer=LAYER_CENTER))
         # 三条偏心分量虚线
@@ -227,6 +247,11 @@ def load_figure(result: ComputationResult) -> Figure | None:
         return (pa[0] + pb[0]) / 2.0 + dx, (pa[1] + pb[1]) / 2.0 + dy
 
     x_mid = mid((-hx, -hy, -hz), (hx, -hy, -hz), 0.0, -4.2)
+    if pose:
+        def midpoint(a,b):
+            return tuple((x+y)/2 for x,y in zip(corners[a],corners[b]))
+        x_mid = midpoint((-1,-1,-1),(1,-1,-1))
+        z_mid = midpoint((-1,1,-1),(-1,1,1))
     labels.append(Text(*x_mid,f"L={length:.2f} m",height=3.0,align=ALIGN_CENTER,layer=LAYER_DIM))
     z_mid = mid((-hx, hy, -hz), (-hx, hy, hz), -4.0, 0.0)
     labels.append(Text(*z_mid,f"H={height:.2f} m",height=3.0,align=ALIGN_RIGHT,layer=LAYER_DIM))
@@ -242,7 +267,7 @@ def load_figure(result: ComputationResult) -> Figure | None:
                     content=f"重心 G 相对形心（{cg_x:+.2f}, {cg_y:+.2f}, {cg_z:+.2f}）m；"
                             "x 指向远离起重机",
                     height=2.8, layer=LAYER_NOTE))
-    if slings:
+    if slings and not load.get("balance_issue"):
         forces = [float(item["force_t"])*9.80665 for item in slings]
         angles = [float(item["angle_deg"]) for item in slings]
         figure.add(Text(x=PAGE_W - 8.0, y=12.0,

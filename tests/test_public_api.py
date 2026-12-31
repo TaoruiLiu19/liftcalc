@@ -35,6 +35,7 @@ def test_worker_exports_without_replanning(repo, tmp_path, monkeypatch, name):
     assert b"SECTION" in export("dxf",0)
     assert export("png",0).startswith(b"\x89PNG")
     assert export("docx").startswith(b"PK")
-    assert b"<html" in export("html")
+    html = export("html").decode()
+    assert "<html" in html and 'class="matrix"' in html and 'class="chosen"' in html
     with pytest.raises(ValueError):
         export("svg",-1)

@@ -69,6 +69,7 @@ export function openProject(source:Json):Partial<Draft>{
   if(obj.format && obj.editor){
     const e=obj.editor
     check(!obj.case && ['home','dual','single'].includes(e.mode)&&e.meta&&e.single?.sling)
+    if(e.single.review) e.single.review = e.single.review.supports ? {supports:e.single.review.supports} : {}
     if(e.dual){
       e.dual.mode??='direct'
       validateDual(e.dual)
@@ -90,6 +91,12 @@ export function openProject(source:Json):Partial<Draft>{
     radiusMode:c.target_radius==null?'最大工作幅度':'指定工作幅度',hook:c.hook_mass||'',
     hookChoice:c.hook_mass?'manual':'',rigging:c.rigging??0,limit:c.limit??.9,factor:c.dynamic_factor??1.1,
     ...(c.rear_offset_m===undefined||c.rear_offset_m==='auto'?{}:{rearOffset:c.rear_offset_m??''}),
-    useBeam:!!b,pins:b?.points??[],beamRise:b?.rise_m??.8,beamMass:b?.mass_t??'',envelopeRadius:b?.envelope_radius_mm??'',
+    review:c.review?.supports ? {supports:c.review.supports} : {},equalLegs:l.equal_legs??false,legLength:l.leg_length_m??'',upperSpan:b?.upper_span_m??'',
+    gear:l.gear??{},extraMass:c.rigging??0,
+    ...(b?.layout?{beamKind:b.layout.kind,beamCount:b.layout.count??1,beamDirection:b.layout.direction??'x',
+       connection:b.layout.connection??'surface',beamLength:b.layout.length_m,beamWidth:b.layout.width_m,
+       beamHeight:b.layout.height_m,beamSpacing:b.layout.spacing_m??0,autoSpacing:b.layout.auto_spacing??false,topSpacing:b.layout.upper_spacing_m??b.layout.spacing_m??0,lowerSpan:b.layout.lower_span_m,
+       bandA:b.points[0][b.layout.direction==='y'?'y':'x'],bandB:b.points[1][b.layout.direction==='y'?'y':'x']}:{}),
+    useBeam:!!b,pins:b?.points??[],beamRise:b?.rise_m??.8,beamMass:b?b.mass_t/(b.layout?.count??1):'',envelopeRadius:b?.envelope_radius_mm??'',
   }}
 }

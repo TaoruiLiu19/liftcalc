@@ -76,6 +76,10 @@ def _report_fatal(exc: BaseException, title: str = "Liftcalc 启动失败", note
 class DesktopApi(LiftApi):
     _window = None
 
+    def gear_catalogue(self, entries=None):
+        from liftcalc.lifting.gear import catalogue
+        return catalogue(_app_profile().parent / "rigging-library.json", entries)
+
     def save_project(self, project):
         import webview
         from liftcalc.api.service import _file_stem
@@ -113,6 +117,9 @@ class BrowserApi(DesktopApi):
             raise ValueError("不支持该导出")
         if fmt in REPORT_FORMATS:
             self._get_report(token)
+        elif fmt == "zip":
+            if not self.get_drawings(token):
+                raise ValueError("无可导出的图纸。")
         elif not self._get(token)[1]:
             raise ValueError("无可导出的图纸。")
         return True
@@ -450,6 +457,7 @@ window.__LIFTCALC_BROWSER__ = true;
   }
   window.pywebview = { api: {
     models: () => request("/api/models"),
+    gear_catalogue: (entries) => request("/api/gear", { entries }),
     calculate: (input) => request("/api/calculate", input),
     dxf: async (id) => (await request("/api/dxf", { id })).data,
     report: async (id) => (await request("/api/report", { id })).html,
@@ -523,6 +531,15 @@ def _browser_app(api: BrowserApi, watchdog: _Watchdog):  # pragma: no cover - �
         watchdog.ping()
         return json.dumps(api.models(), ensure_ascii=False)
 
+    @app.post("/api/gear")
+    def gear():
+        watchdog.ping()
+        try:
+            response.content_type = "application/json"
+            return json.dumps(api.gear_catalogue(request.json.get("entries")), ensure_ascii=False)
+        except Exception as exc:
+            return fail(exc)
+
     @app.post("/api/calculate")
     def calculate():
         watchdog.ping()
@@ -575,6 +592,7 @@ def _browser_app(api: BrowserApi, watchdog: _Watchdog):  # pragma: no cover - �
             headers={
                 "Content-Type": {
                     "html": "text/html; charset=utf-8",
+                    "zip": "application/zip",
                     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 }.get(fmt, "application/octet-stream"),
                 "Content-Disposition": f'attachment; filename="{name}"',

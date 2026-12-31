@@ -2,7 +2,7 @@
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import groupby
 from math import ceil, floor
 
@@ -17,12 +17,16 @@ class Table:
     headers: tuple[str, ...]
     rows: list[tuple[str, ...]]
     widths: tuple[float, ...] = ()
+    kind: str = ""
+    marks: dict[str, str] = field(default_factory=dict)  # zero-based row:column, including header
 
 
 @dataclass(frozen=True)
 class Section:
     title: str
     blocks: list[str | Table | Figure]
+    role: str = ""
+    landscape: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,7 @@ def attribution(meta):
 def performance_citation(reference, document=None):
     if not reference:
         return ""
+    reference = reference.removesuffix("（回增系原表真实值，已核对）")
     source, _, page = reference.partition("#page=")
     imported = re.fullmatch(r".+\.csv(?: 第([^页]+)页)?", source, flags=re.IGNORECASE)
     if imported:
@@ -72,6 +77,7 @@ def performance_citation(reference, document=None):
         return "原厂起重性能表" + (f"第 {page} 页" if page else "（资料名称待核）")
     if source.startswith(("https://", "http://")):
         return f"{source}#page={page}" if page else source
+    source = re.sub(r"(?i)([.]pdf)（(?:docs/|lift/)[^）]+）", r"\1", source)
     name = source[:-4] if source.lower().endswith(".pdf") else source
     return f"《{name}》" + (f"第 {page} 页" if page else "")
 
@@ -90,12 +96,37 @@ def load_section(load):
         ("顶面至吊钩中心竖向距离", number(load["sling_height_m"], " m") +
          ("（按水平距离最远的上索与水平面成 60° 推算）" if load["sling_height_derived"] else "（输入）")),
     ]
+    pose = load.get("pose")
+    if pose:
+        rows[-2:] = [
+            ("最低角点离地高度", number(load["clearance_m"], " m")),
+            ("等长吊索单肢长度", number(load["slings"][0]["length"], " m") +
+             ("（按最大索间夹角 60° 估算）" if load["sling_height_derived"] else "")),
+            ("钩心至吊点平面法向距离", number(load["sling_height_m"], " m")),
+            ("自由悬吊倾角", f"{pose['tilt']:.3f}°"),
+            ("长向 / 宽向高差（正端减负端）", f"{1000*pose['dx']:+.1f} / {1000*pose['dy']:+.1f} mm")]
+    if beam and beam.get("layout"):
+        spec=beam["layout"]
+        rows.extend([("布置与连接",beam["label"]),("单根梁长 × 宽 × 上下挂点高差 / m",
+            " × ".join(number(spec[k]) for k in ("length_m","width_m","height_m"))),
+            ("单根梁质量",number(beam["mass_t"]/spec["count"]," t"))])
+        if spec["kind"]!="frame":
+            rows.append(("下挂孔选用间距",number(spec["lower_span_m"]," m")))
+        if spec["count"]==2:
+            rows.append(("两梁上 / 下挂点横向间距",number(spec["upper_spacing_m"]," m")+" / "+number(spec["spacing_m"]," m")))
+        for i,band in enumerate(beam.get("bands",[]),1):
+            rows.append((f"B{i} 托底带几何展开长",number(band["length"]," m")))
+    if beam and beam.get("upper_span_m"):
+        rows.append(("上吊点间距（沿梁长）", number(beam["upper_span_m"], " m")))
     if beam and beam.get("min_side_offset_mm") is not None:
         offset, radius = beam["min_side_offset_mm"], beam["envelope_radius_mm"]
         rows.append(("下索中心线至侧面最小间距", number(offset, " mm")))
         rows.append(("侧面最小净距", f"{number(offset)} − {number(radius)} = {number(offset-radius)} mm（扣除包络半径）"
                      if radius else "下索及附件包络半径未提供，净距待核"))
-    if load.get("height_source") == "输入":
+    if pose:
+        height = (f"{load['clearance_m']:.3f} + {pose['apex'][2]-pose['floor']:.3f} = "
+                  f"{load['hook_height_m']:.3f} m（最低角点至钩心按倾斜后投影）")
+    elif load.get("height_source") == "输入":
         height = number(load["hook_height_m"], " m") + "（指定值）"
     else:
         values = [load[key] for key in ("clearance_m", "height_m", "sling_height_m")]
@@ -107,27 +138,44 @@ def load_section(load):
     ]
     if beam:
         blocks += [
-            "吊梁按刚性梁系处理，上下连接点在同一平面。梁吊点位于各吊耳销孔正上方，下索竖直。"
+            " ".join(load["notes"]) if beam.get("layout") else "吊梁按刚性梁系处理，上下连接点在同一平面。梁吊点位于各吊耳销孔正上方，下索竖直。"
             "下索承担吊物自重，上索另计梁自重。梁与吊物重心水平投影重合。"
             "四点反力按竖向力和水平两轴力矩平衡求非负范围，名义值取区间中值。",
-            Table(("下索", "销孔中心 (x, y, z) / m", "索长 (m)", "名义拉力 (kN)", "静力范围 (kN)"), [
-                (f"P{p['index']}", coordinates(p[k] for k in "xyz"), number(p["length"]),
-                 number(p["force_kn"]), f"{p['min_kn']:.2f} 至 {p['max_kn']:.2f}")
+            Table(("下索", "托底带端点 (x, y, z) / m" if beam.get("bands") else "销孔中心 (x, y, z) / m", "索长 (m)", "名义拉力 (kN)", "静力范围 (kN)"), [
+                (f"T{p['index']} / P{p['index']}", coordinates(p[k] for k in "xyz"), number(p["length"]),
+                 number(p["force_kn"]) if p["force_kn"] is not None else "—", f"{p['min_kn']:.2f} 至 {p['max_kn']:.2f}" if p["min_kn"] is not None else "—")
                 for p in beam["lower"]
             ], (.10, .32, .13, .20, .25)),
         ]
+    if pose:
+        blocks.append("四索等长，按刚体绕悬点自由转动至钩心与重心铅垂对齐。以该铅垂线与吊点平面的交点作双线性分配，"
+                      "再按各索空间方向求名义拉力。四索体系静力不定，实际分配还取决于长度误差与刚度。")
     if load.get("slings"):
         blocks += [
             "各索仅受拉。名义拉力按竖向分担反力除以吊索与竖直方向夹角的余弦计算。"
             "表列静力上下限按各索分别求取，尚需结合额定承载和现场条件核对索具选型。",
             Table(("上索与位置" if beam else "索号与位置", "水平距离 (m)", "与竖直夹角 (°)", "竖向分担比例", "名义拉力 (kN)", "静力范围 (kN)"), [
                 (f"{s['index']} {s['name']}", number(s["run"]), number(s["angle_deg"], precision=1),
-                 percent(s["share"]), number(s["force_t"] * 9.80665, precision=2),
+                 percent(s["share"]) if s["share"] is not None else "—", number(s["force_t"] * 9.80665, precision=2) if s["force_t"] is not None else "—",
                  f"{s['equilibrium_min_kn']:.2f} 至 {s['equilibrium_max_kn']:.2f}"
                  if s.get("equilibrium_min_kn") is not None else "—")
                 for s in load["slings"]
             ], (.15, .15, .19, .15, .16, .20)),
         ]
+    if load.get("slings"):
+        blocks.append(Table(("独立索号","几何长度 / m","索端连接"),[
+            (("U" if beam else "S")+str(s["index"]),number(s["length"]),"吊钩至上吊耳" if beam else "吊钩至表面挂点")
+            for s in load["slings"]],(.24,.32,.44)))
+    if load.get("gear"):
+        gear=load["gear"]
+        blocks.extend([f"所选索具共 {len(gear['rows'])} 件，合计 {gear['mass_t']*1000:g} kg，已计入索具质量。"
+                       "按各索静拉力上限与输入的单件 SWL 对照。未含索具自重对索力的影响，动载、角度折减和连接方式另核。",
+            Table(("编号","名称及规格","长度 / m","自重 / kg","SWL / t","静力上限 / tf","结果"),
+                  [(item["slot"],item["name"],number(item["length"]),number(item["mass_kg"]),
+                    number(item["swl_t"]),number(item["demand_t"]) if item["demand_t"] is not None else "—",
+                    item["status"]) for item in gear["rows"]],(.08,.26,.12,.12,.11,.15,.16))])
+        if gear["pending"]:
+            blocks.append(gear.get("pending_reason") or "部分索具待核。")
     return Section("吊物与重心", blocks)
 
 
@@ -141,8 +189,14 @@ def _single_checks(cap, case, load, checks):
         i, j = load["governing_pair"]
         rows.append(("钩心最大索间夹角", f"索 {i} 与 {j}，{load['included_angle_deg']:.3f}°",
                      "≤ 60°", "满足" if load["angle_ok"] else "不满足"))
+    if "included_angle_deg" in load.get("spreader",{}):
+        beam=load["spreader"]
+        first,second=beam["governing_pair"]
+        angle=beam["included_angle_deg"]
+        rows.append(("下孔最大索间夹角", f"T{first} 与 T{second}，{angle:.3f}°","≤ 60°",
+                     "满足" if angle<=60+1e-9 else "不满足"))
     if hook_rating is not None and all(key in case for key in ("payload", "rigging", "dynamic_factor")):
-        demand = case["payload"] + (case["rigging"] + load.get("spreader", {}).get("mass_t", 0)) * case["dynamic_factor"]
+        demand = case["payload"] + (case["rigging"] + load.get("gear",{}).get("mass_t",0) + load.get("spreader", {}).get("mass_t", 0)) * case["dynamic_factor"]
         rows.append(("主吊钩组承载", number(demand, " t"), "≤ " + number(hook_rating, " t"),
                      "不满足" if demand > hook_rating + 1e-9 else "满足"))
     else:
@@ -215,7 +269,7 @@ def _candidate_section(cap):
     ])
 
 
-def design_report(result: ComputationResult, *, title=None, case_payload=None, figure=None):
+def design_report(result: ComputationResult, *, title=None, case_payload=None, figure=None, figures=None):
     case = result.aux.get("case") or case_payload or {}
     meta = (case_payload or case).get("meta") or {}
     cap, load = result.aux.get("capability") or {}, result.aux.get("load") or {}
@@ -261,6 +315,8 @@ def design_report(result: ComputationResult, *, title=None, case_payload=None, f
     payload = case.get("payload", load.get("weight_t"))
     hook = cap.get("hook_mass", case.get("hook_mass"))
     rigging, factor = case.get("rigging"), case.get("dynamic_factor")
+    if load.get("gear"):
+        rigging = (rigging or 0) + load["gear"]["mass_t"]
     beam = load.get("spreader")
     composition = [
         ("吊物质量", number(payload, " t")), ("吊钩组质量", number(hook, " t")),
@@ -280,7 +336,12 @@ def design_report(result: ComputationResult, *, title=None, case_payload=None, f
     ])]
     if load:
         sections.append(load_section(load))
+    from .performance import appendices, dual_section, single_section
+
+    charts = result.aux.get("performance_charts", [])
     if dual:
+        if charts:
+            sections.append(dual_section(charts, [cap[k]["required"] for k in ("left", "right")], cap["limit"]))
         split = cap["split"]
         basis = ("按重心位置分配。两吊点长向坐标为 "
                  f"{number(split['left_x'])} m 和 {number(split['right_x'])} m。"
@@ -294,21 +355,33 @@ def design_report(result: ComputationResult, *, title=None, case_payload=None, f
             ]),
         ]))
     else:
+        if charts:
+            sections.append(single_section(charts[0], cap))
         sections.append(_single_checks(cap, case, load, result.checks))
         candidates = _candidate_section(cap)
         if candidates:
             sections.append(candidates)
+    for record in result.aux.get("review",[]):
+        if record["code"] != 4:
+            continue
+        sections.append(Section(record["title"],[
+            Table(tuple(record["headers"]),[tuple(row) for row in record["rows"]]),
+            *record["issues"], *record["notes"]]))
     sections.append(Section("审查结论与待核事项", [
         f"本次校核判定为{status}。{overview.rstrip('。')}。",
         *dict.fromkeys([*result.warnings, *load.get("notes", [])]),
         "实车配重、支腿状态、作业方位、吊点与索具承载及场地条件由工程审查确认。",
     ]))
-    if figure is not None:
+    sections.extend(appendices(charts))
+    if figures:
+        for f in figures:
+            sections.append(Section(f"附图 {f.meta.get('code','')} {f.title}", [f]))
+    elif figure is not None:
         sections.append(Section("附图", [figure]))
     return Report(title, status, overview.rstrip("。") + "。", information, sections)
 
 
-def transfer_report(case, result, drawings, meta, chart_sources=()):
+def transfer_report(case, result, drawings, meta, charts=()):
     information = attribution(meta)
     beam = case.beam
     scope = ("按共用平衡梁与吊物同步水平运动、上索与下索均竖直计算。按梁上吊点确定工作幅度，"
@@ -423,10 +496,8 @@ def transfer_report(case, result, drawings, meta, chart_sources=()):
     clearance = result["clearance"]
     overview = (f"水平净距下界 {bound(clearance['lower_m'], lower=True)}，控制位置为 P{clearance['leg']-1} 至 "
                 f"P{clearance['leg']}，涉及{clearance['pair']}。")
-    if len(chart_sources) == 2 and chart_sources[0] and chart_sources[0] == chart_sources[1]:
-        citations = [f"A、B 两机原厂性能表出处均为 {chart_sources[0]}。"]
-    else:
-        citations = [f"{tag} 机原厂性能表出处为 {source}。" for tag, source in zip("AB", chart_sources) if source]
+    from .performance import appendices, dual_section
+
     sections.append(Section("静力分载与起重机工况", [
         ("各机分担静载含吊物、下索具及梁自重。各机计算总起重量为分担静载与本机梁上索具质量之和"
          "乘载荷放大系数，再加本机主吊钩组质量。" if beam else
@@ -439,7 +510,6 @@ def transfer_report(case, result, drawings, meta, chart_sources=()):
              coordinates(c.center) + f" m · {number(c.heading)}°")
             for tag, c, share, gross in zip("AB", case.cranes, result["shares"], result["loads"])
         ], (.22, .25, .30, .23)),
-        *citations,
         *(f"{tag} 机端视图{rear.label}。{rear.basis}。"
           for tag, c in zip("AB", case.cranes)
           if (rear := rear_dimension(c.brand, c.model, c.config)).basis),
@@ -448,6 +518,8 @@ def transfer_report(case, result, drawings, meta, chart_sources=()):
             for tag, c, share in zip("AB", case.cranes, result["shares"])
         ], (.12, .22, .2, .21, .25)),
     ]))
+    if charts:
+        sections.append(dual_section(charts, result["loads"]))
     sections.append(Section("转运路径与分段校核", [
         overview,
         "各段按工作幅度包络查同一组工况和臂长。区间内存在较大表列幅度时向外取档。",
@@ -485,5 +557,6 @@ def transfer_report(case, result, drawings, meta, chart_sources=()):
         f"本次转运方案判定为{status}。{overview}",
         "复核时应核对两机实际配重、支腿状态及允许作业方位，确认现场边界与障碍物位置，并校核两机起重臂和吊具的三维净距。",
     ]))
+    sections.extend(appendices(charts))
     sections.append(Section("起吊与转运图纸", list(drawings)))
     return Report("双机抬吊上轨设计计算书", status, overview, information, sections)

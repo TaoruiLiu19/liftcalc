@@ -251,9 +251,12 @@ class ElevationModel:
     cg_z: float = 0.0
     lug_inset: float = 0.0
     hook_offset_x: float = 0.0
+    beam_details: dict | None = None
     beam_rise: float = 0.0
     beam_lugs: tuple[tuple[float, float], ...] = ()
     rear: RearDimension = RearDimension()
+    pose: dict | None = None
+    upper_x: tuple[float,...] = ()
 
     @property
     def rear_offset(self) -> float:
@@ -360,6 +363,14 @@ def _elevation_model(cap: dict[str, Any], detail: dict[str, Any],
     load_h = float(load.get("height_m") or DEFAULT_LOAD_H)
     clearance = float(load.get("clearance_m") if load.get("clearance_m") is not None else 1.0)
     sling = float(load.get("sling_height_m") or SLING_RATIO * max(load_w, 1.0))
+    pose = load.get("pose")
+    if pose:
+        xs,_,zs = zip(*pose["corners"])
+        load_w = max(xs) - min(xs)
+        load_h = max(zs) - min(zs)
+        sling = pose["apex"][2] - max(zs)
+        cg = dict(zip("xyz",pose["cg"]))
+        pose = dict(pose,pins=[s["point"] for s in load["slings"]])
     required_hook_h = float(
         load.get("hook_height_m")
         or (clearance + load_h + sling)
@@ -395,9 +406,12 @@ def _elevation_model(cap: dict[str, Any], detail: dict[str, Any],
         cg_z=float(cg.get("z") or 0.0),
         lug_inset=float(load.get("lug_inset_m") or 0.0),
         hook_offset_x=load.get("hook_xy_m", (0.0, 0.0))[0],
+        beam_details=load.get("spreader") if load.get("spreader",{}).get("layout") else None,
         beam_rise=load.get("spreader", {}).get("rise_m", 0.0),
         rear=rear_dimension(cap.get("brand", ""), detail.get("model", ""), detail.get("config"),
                             offset_m=cap.get("rear_offset_m", "auto")),
+        pose=pose,
+        upper_x=tuple(s["x"] for s in load["slings"]) if load.get("spreader") else (),
         beam_lugs=tuple((p["x"], p["z"]) for p in load.get("spreader", {}).get("lower", [])),
     )
     return model, notes
@@ -637,6 +651,21 @@ def _draw_load(figure: Figure, paper: _Paper, model: ElevationModel) -> None:
     half = model.load_w / 2.0
     top, bottom = model.load_top, model.load_bottom
 
+    if model.pose:
+        from .rigging import box as draw_box
+        apex = model.pose["apex"]
+        def project(q):
+            return paper(model.radius+q[0]-apex[0], model.hook_h+q[2]-apex[2])
+        draw_box(figure,list(map(project,model.pose["corners"])))
+        for point in model.pose["pins"]:
+            pin = project(point)
+            figure.add(Line(*paper(*model.hook_seat),*pin,LAYER_RIGGING),
+                       Circle(*pin,.75,LAYER_RIGGING,filled=True))
+        centroid_symbol(figure,paper,*model.cg)
+        gx,gy = paper(*model.cg)
+        D.leader(figure,(gx,gy),(gx+3.6,gy+5.4),"重心G",height=2.5)
+        return
+
     box = (paper(x - half, top), paper(x + half, top),
            paper(x + half, bottom), paper(x - half, bottom))
     figure.add(Polyline(points=box, closed=True, layer=LAYER_OUTLINE))
@@ -648,9 +677,18 @@ def _draw_load(figure: Figure, paper: _Paper, model: ElevationModel) -> None:
     hook = paper(*model.hook_seat)
     joints = sorted({px for px, _ in model.beam_lugs}) or [-model.lug_x, model.lug_x]
     beam_y = top + model.beam_rise
-    if model.beam_lugs:
-        left, by = paper(x + max(joints), beam_y)
-        right, _ = paper(x + min(joints), beam_y)
+    if model.beam_details:
+        from .beam_paths import draw_bands, draw_body
+        def view(p):
+            return paper(x+p[0],model.load_center[1]+p[2])
+        draw_body(figure,model.beam_details,view)
+        draw_bands(figure,model.beam_details,view)
+        for (px,pz),q in zip(model.beam_lugs,model.beam_details["joins"],strict=True):
+            pin=view((px,0,pz))
+            figure.add(Line(*pin,*view(q),LAYER_RIGGING), Circle(*pin,.75,LAYER_RIGGING,filled=True))
+    elif model.beam_lugs:
+        left, by = paper(x + max(joints+list(model.upper_x)), beam_y)
+        right, _ = paper(x + min(joints+list(model.upper_x)), beam_y)
         d = min(.8, model.beam_rise * paper.s / 4)
         figure.add(Polyline(((left, by-d), (right, by-d), (right, by+d), (left, by+d)),
                             True, LAYER_OUTLINE))
@@ -658,7 +696,7 @@ def _draw_load(figure: Figure, paper: _Paper, model: ElevationModel) -> None:
             pin = paper(x + px, model.load_center[1] + pz)
             figure.add(Line(*pin, pin[0], by, LAYER_RIGGING),
                        Circle(*pin, .75, LAYER_RIGGING, filled=True))
-    for offset in joints:
+    for offset in set(model.upper_x or joints):
         c = paper(x + offset, beam_y)
         figure.add(Line(x1=hook[0], y1=hook[1], x2=c[0], y2=c[1], layer=LAYER_RIGGING),
                    Circle(*c, .85 if model.beam_lugs else .75, LAYER_RIGGING, filled=not model.beam_lugs))
@@ -785,11 +823,18 @@ def _draw_markers(figure: Figure, paper: _Paper, model: ElevationModel) -> None:
 
     # 吊索
     if model.beam_lugs:
-        end = paper(model.load_center[0] + min(p[0] for p in model.beam_lugs), model.load_top + model.beam_rise)
+        first = min(p[0] for p in model.beam_lugs)
+        if model.beam_details:
+            first = min(p[0] for bar in model.beam_details.get("top_bars",model.beam_details["bars"]) for p in bar)
+        end = paper(model.load_center[0]+first, model.load_top+model.beam_rise)
         D.leader(figure, end, (end[0] + 6, end[1] + 3), "吊梁", height=2.5)
     else:
         sling_mid = paper((model.radius + model.load_center[0] - model.lug_x) / 2.0,
                           (model.hook_h + model.load_top) / 2.0)
+        if model.pose:
+            p = min(model.pose["pins"],key=lambda q:q[0])
+            a = model.pose["apex"]
+            sling_mid = paper(model.radius+(p[0]-a[0])/2,model.hook_h+(p[2]-a[2])/2)
         D.leader(figure, sling_mid, (sling_mid[0] - 6.0, sling_mid[1] - 2.0), "吊索",
                  align=ALIGN_RIGHT)
 
@@ -855,19 +900,21 @@ def _items_overlap(items: list[Any], rect: S.Rect) -> bool:
 def _load_table_rows(model: ElevationModel, load: dict[str, Any]) -> list[tuple[str, str]]:
     """吊物与吊索表：真实尺寸、重心、四索夹角与受力、推算的起升高度。"""
     rows: list[tuple[str, str]] = [
-        ("吊物 L×B×H", f"{model.load_w:.2f}×{model.load_d:.2f}×{model.load_h:.2f} m"),
+        ("吊物 L×B×H", f"{load.get('length_m',model.load_w):.2f}×{model.load_d:.2f}×{load.get('height_m',model.load_h):.2f} m"),
         ("吊物质量", f"{float(load.get('weight_t') or 0):.2f} t"),
         (
             "重心相对形心",
-            f"({model.cg_x:+.2f}, {model.cg_y:+.2f}, {model.cg_z:+.2f}) m",
+            "(" + ", ".join(f"{v:+.2f}" for v in [(load.get("cg") or {}).get(k,0) for k in "xyz"]) + ") m",
         ),
     ]
-    slings = load.get("slings") or []
+    slings = [] if load.get("balance_issue") else load.get("slings") or []
     if "included_angle_deg" in load:
         state = "满足" if load["angle_ok"] else "超限，方案不通过"
         rows.append(("索间最大夹角 ≤60°", f"{load['included_angle_deg']:.2f}°  {state}"))
     if model.beam_lugs:
         rows.append(("吊梁质量 / 顶面至吊梁", f"{load['spreader']['mass_t']:g} t / {model.beam_rise:g} m"))
+    if load.get("balance_issue"):
+        rows.append(("静力平衡","不满足，索力未列示"))
     if slings:
         for item in slings:
             rows.append(
@@ -977,20 +1024,21 @@ def _build_sheet_view(model: ElevationModel, model_notes: list[str],
                  title="吊物与吊索")
 
     # ---- 说明 ------------------------------------------------------------
-    slings = load.get("slings") or []
+    slings = [] if load.get("balance_issue") else load.get("slings") or []
     angles = [float(item["angle_deg"]) for item in slings]
     forces = [float(item["force_t"])*9.80665 for item in slings]
     notes = [
         f"比例 1:{denom_value}（A3 竖幅），单位 m；R 为回转中心至吊钩中心的水平距离。",
+        f"等长吊索，自由悬吊倾角 {model.pose['tilt']:.2f}°。尺寸链按倾斜包络，详见 S-02。" if model.pose else
         f"吊物按真实尺寸 {model.load_w:.2f}×{model.load_d:.2f}×{model.load_h:.2f} m 绘制，"
         f"宽 {model.load_d:.2f} m 为出图面方向。",
         "H 为钩心离地高度。" + (model.rear.label + "。" if model.rear.label else ""),
     ]
     if slings:
         if max(angles) - min(angles) < 0.05:
-            angle_text = f"四索与竖直夹角均为 {angles[0]:.1f}°"
+            angle_text = f"{len(slings)} 根吊索与竖直夹角均为 {angles[0]:.1f}°"
         else:
-            angle_text = f"四索与竖直夹角 {min(angles):.1f}°~{max(angles):.1f}°"
+            angle_text = f"{len(slings)} 根吊索与竖直夹角 {min(angles):.1f}°~{max(angles):.1f}°"
         if max(forces) - min(forces) < 0.005:
             force_text = f"名义吊索拉力均为 {forces[0]:.2f} kN"
         else:
@@ -1012,7 +1060,7 @@ def _build_sheet_view(model: ElevationModel, model_notes: list[str],
         title="吊装立面图",
         subtitle=model_name,
         scale_text=f"1:{denom_value}",
-        drawing_no="LC-01",
+        drawing_no="S-01",
         project=project or "起重能力校核",
         designer=designer,
         date="",
@@ -1081,9 +1129,13 @@ def figures_for(result: ComputationResult) -> list[Figure]:
         figure = builder(result)
         if figure is not None:
             figures.append(figure)
-    elevation = elevation_figure(result)
-    if elevation is not None:
-        figures.insert(1 if figures else 0, elevation)
+    if (result.aux.get("capability") or {}).get("mode")=="single" and result.aux.get("case",{}).get("load"):
+        from .rigging import single_sheets
+        figures.extend(single_sheets(result))
+    else:
+        elevation = elevation_figure(result)
+        if elevation is not None:
+            figures.insert(1 if figures else 0, elevation)
     load = load_figure(result)
     if load is not None:
         figures.append(load)

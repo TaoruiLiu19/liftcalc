@@ -29,9 +29,24 @@ figure{margin:16px 0;text-align:center;break-inside:avoid}
 figure img{display:block;width:100%;height:auto;max-height:92vh;object-fit:contain;margin:auto;border:1px solid #d6dfe3}
 figcaption{margin-top:5px;font-size:.88rem}
 p,figcaption{overflow-wrap:anywhere}
+nav{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:.9rem;margin:12px 0}nav a{color:#135874}
+.matrix :is(th,td),.lookup :is(th,td){text-align:center;vertical-align:middle;white-space:nowrap}
+.matrix :is(th,td){padding:3px 5px}
+.matrix td:first-child{font-weight:bold}
+.axis{background:#e2eff5;color:#123c4a;font-weight:bold}
+.inrange{background:#96c9e2}
+.chosen{background:#134e63;color:white;font-weight:bold}
+.over{background:#fce7de;color:#903012;font-weight:bold}
+section{scroll-margin:16px}
 @media(max-width:520px){body{padding:0}main{border:0}th,td{padding:5px}}
 @media print{
  @page{size:A4;margin:16mm}
+ @page wide{size:A4 landscape;margin:16mm}
+ nav{display:none}.chart{break-before:page}.wide{page:wide}
+ .lookup,.matrix{print-color-adjust:exact;-webkit-print-color-adjust:exact;font-size:9pt}
+ .matrix :is(th,td){padding:2px 3px}
+ .lookup :is(th,td){padding:4px 5px}
+ .chosen{outline:2px solid #134e63;outline-offset:-2px}
  :root{background:white;color:black}body,main{padding:0;border:0}
  h2{break-after:avoid}tr{break-inside:avoid}thead{display:table-header-group}
  .table-wrap{overflow:visible}figure img{max-height:225mm}
@@ -39,13 +54,28 @@ p,figcaption{overflow-wrap:anywhere}
 """
 
 
+FILLS = {"chosen": "134E63", "axis": "E2EFF5", "inrange": "96C9E2", "over": "FCE7DE"}
+
+
 def _html_table(table: Table) -> str:
     columns = ("<colgroup>" + "".join(f'<col style="width:{width:.0%}">' for width in table.widths) + "</colgroup>"
                if table.widths else "")
-    headers = "".join(f'<th scope="col">{escape(value)}</th>' for value in table.headers)
-    rows = "".join("<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>"
-                   for row in table.rows)
-    return f'<div class="table-wrap"><table>{columns}<thead><tr>{headers}</tr></thead><tbody>{rows}</tbody></table></div>'
+
+    def row(i, values):
+        cells = []
+        for j, value in enumerate(values):
+            mark = table.marks.get(f"{i}:{j}")
+            style = f' class="{mark}"' if mark in FILLS else ""
+            if i == 0:
+                cells.append(f'<th scope="col"{style}>{escape(value)}</th>')
+            else:
+                cells.append(f'<td{style}>{escape(value)}</td>')
+        return "<tr>" + "".join(cells) + "</tr>"
+
+    kind = f' class="{table.kind}"' if table.kind in ("matrix", "lookup") else ""
+    rows = "".join(row(i, values) for i, values in enumerate(table.rows, 1))
+    return (f'<div class="table-wrap"><table{kind}>{columns}<thead>{row(0, table.headers)}</thead>'
+            f'<tbody>{rows}</tbody></table></div>')
 
 
 def report_html(report: Report) -> str:
@@ -57,10 +87,15 @@ def report_html(report: Report) -> str:
         f'<h1>{title}</h1><div class="conclusion"><strong>{escape(report.status)}</strong>'
         f"<p>{escape(report.overview)}</p></div>",
     ]
+    links = [f'<a href="#s{i}">{escape(s.title)}</a>' for i, s in enumerate(report.sections, 1)
+             if s.role in ("chart", "lookup")]
+    if links:
+        parts.append("<nav>" + "".join(links) + "</nav>")
     if report.information:
         parts.append(_html_table(Table(("项目", "工程信息"), report.information, (.28, .72))))
     for index, section in enumerate(report.sections, 1):
-        parts.append(f"<section><h2>{index} {escape(section.title)}</h2>")
+        css = "chart wide" if section.landscape else ("chart" if section.role == "chart" else "")
+        parts.append(f'<section id="s{index}" class="{css}"><h2>{index} {escape(section.title)}</h2>')
         for block in section.blocks:
             if isinstance(block, Table):
                 parts.append(_html_table(block))
@@ -78,11 +113,22 @@ def report_html(report: Report) -> str:
 def _word_table(document, model: Table, width):
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
-    from docx.shared import Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Pt, RGBColor
 
+    matrix = model.kind == "matrix"
     table = document.add_table(rows=1, cols=len(model.headers))
     table.style = "Table Grid"
     table.autofit = False
+    if matrix:
+        # Keep the radius, rating and optional A/B tag readable on narrow columns.
+        margins = OxmlElement("w:tblCellMar")
+        for side in ("left", "right"):
+            inset = OxmlElement(f"w:{side}")
+            inset.set(qn("w:w"), "45")
+            inset.set(qn("w:type"), "dxa")
+            margins.append(inset)
+        table._tbl.tblPr.append(margins)
     fractions = model.widths or (1/len(model.headers),) * len(model.headers)
     for column, fraction in zip(table.columns, fractions, strict=True):
         column.width = int(width * fraction)
@@ -92,19 +138,26 @@ def _word_table(document, model: Table, width):
         properties.append(OxmlElement("w:cantSplit"))
         if index == 0:
             properties.append(OxmlElement("w:tblHeader"))
-        for cell, value, column in zip(row.cells, values, table.columns, strict=True):
+        for j, (cell, value, column) in enumerate(zip(row.cells, values, table.columns, strict=True)):
             cell.width = column.width
-            if index == 0:
+            mark = model.marks.get(f"{index}:{j}")
+            if index == 0 or mark in FILLS:
                 shading = OxmlElement("w:shd")
-                shading.set(qn("w:fill"), "E8EEF0")
+                shading.set(qn("w:fill"), FILLS.get(mark, "E8EEF0"))
                 cell._tc.get_or_add_tcPr().append(shading)
             paragraph = cell.paragraphs[0]
-            paragraph.paragraph_format.space_before = Pt(2)
-            paragraph.paragraph_format.space_after = Pt(2)
+            if model.kind in ("matrix", "lookup"):
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            paragraph.paragraph_format.space_before = Pt(1 if matrix else 2)
+            paragraph.paragraph_format.space_after = Pt(1 if matrix else 2)
             paragraph.paragraph_format.keep_with_next = index == 0 or index < len(model.rows) <= 3
             font = paragraph.add_run(value).font
-            font.bold = index == 0
-            font.size = Pt(9.5)
+            font.bold = index == 0 or mark in ("chosen", "axis", "over") or (matrix and j == 0)
+            if mark == "chosen":
+                font.color.rgb = RGBColor.from_string("FFFFFF")
+            elif mark == "over":
+                font.color.rgb = RGBColor.from_string("903012")
+            font.size = Pt(9 if matrix else 9.5)
 
 
 def _word_document(report: Report, path: Path) -> None:
@@ -148,14 +201,15 @@ def _word_document(report: Report, path: Path) -> None:
     with TemporaryDirectory() as temp:
         for index, section in enumerate(report.sections, 1):
             figures = [block for block in section.blocks if isinstance(block, Figure)]
-            landscape = bool(figures) and all(block.width > block.height for block in figures)
-            if landscape:
+            landscape = section.landscape or (bool(figures) and all(block.width > block.height for block in figures))
+            new_page = landscape != (page.orientation == WD_ORIENT.LANDSCAPE)
+            if new_page:
                 page = document.add_section(WD_SECTION_START.NEW_PAGE)
-                page.orientation = WD_ORIENT.LANDSCAPE
-                page.page_width, page.page_height = Mm(297), Mm(210)
+                page.orientation = WD_ORIENT.LANDSCAPE if landscape else WD_ORIENT.PORTRAIT
+                page.page_width, page.page_height = (Mm(297), Mm(210)) if landscape else (Mm(210), Mm(297))
                 width = page.page_width - page.left_margin - page.right_margin
             heading = document.add_heading(f"{index} {section.title}", level=1)
-            heading.paragraph_format.page_break_before = bool(figures) and not landscape
+            heading.paragraph_format.page_break_before = (bool(figures) or section.role == "chart") and not new_page
             for j, block in enumerate(section.blocks):
                 if isinstance(block, Table):
                     _word_table(document, block, width)
@@ -192,4 +246,8 @@ def write_report(report: Report, out_path: Path) -> Path:
 
 
 def render_report(result, out_path: Path, *, title=None, case_payload=None) -> Path:
-    return write_report(design_report(result, title=title, case_payload=case_payload), out_path)
+    drawings = None
+    if (result.aux.get("capability") or {}).get("mode")=="single" and result.aux.get("case",{}).get("load"):
+        from liftcalc.drawing.rigging import single_sheets
+        drawings = single_sheets(result)
+    return write_report(design_report(result, title=title, case_payload=case_payload, figures=drawings), out_path)

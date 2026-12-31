@@ -8,17 +8,18 @@ from threading import RLock
 
 from liftcalc.core.version import engine_version, digest
 from .contracts import API_VERSION, PROJECT_VERSION, calculation_input, migrate_case
+from liftcalc.crane.chart import select_chart, trace_transfer
 from liftcalc.data.repo import Repo
 from liftcalc.drawing.dxf import to_dxf
-from liftcalc.drawing.figures import elevation_figure
+from liftcalc.drawing.rigging import single_sheets
 from liftcalc.drawing.svg import to_svg
-from liftcalc.report.content import design_report, performance_citation, transfer_report
+from liftcalc.report.content import design_report, transfer_report
 from liftcalc.report.render import report_html, write_report
 from liftcalc.services.calc import run_case
 from liftcalc.services.cases import CapabilityCase, CaseMeta
 
 REPORT_FORMATS = ("html", "docx")
-FORMATS = ("dxf", "svg", "png", *REPORT_FORMATS)
+FORMATS = ("dxf", "svg", "png", "zip", *REPORT_FORMATS)
 
 _INVALID_FILE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -99,7 +100,7 @@ class LiftApi:
         case = calculation_input(case)
         if case.get("kind") == "rail.transfer":
             from liftcalc.crane.transfer import (
-                DUAL_LIMIT, RouteTooLong, Transfer, TransferSearchError, chart_rows, plan_transfer,
+                DUAL_LIMIT, RouteTooLong, Transfer, TransferSearchError, plan_transfer,
             )
             from liftcalc.drawing.transfer import sheets
 
@@ -123,14 +124,16 @@ class LiftApi:
                 self._names[token] = self._names[report_id]
             previews = [dict(id=token, title=sheet.title, kind=sheet.meta["kind"], svg=to_svg(sheet, margin=0))
                         for token, sheet in zip(tokens, drawings, strict=True)]
-            tables = {}
-            catalog = {(c.brand, c.model) for c in inputs.cranes}
-            documents = {key: self._repo.crane_model(*key).get("source_doc") for key in catalog}
-            sources = ["、".join(dict.fromkeys(
-                performance_citation(row["source_ref"], documents[c.brand, c.model])
-                for row in chart_rows(c, self._repo, tables) if row.get("source_ref")
-            )) for c in inputs.cranes]
-            report = transfer_report(inputs, result, drawings, meta.model_dump(), sources)
+            models = {(c.brand, c.model) for c in inputs.cranes}
+            catalogs = {key: self._repo.model_capacity(*key) for key in models}
+            charts = []
+            for i, c in enumerate(inputs.cranes):
+                chart = select_chart(catalogs[c.brand, c.model], self._repo.crane_model(c.brand, c.model),
+                                     c.config, c.boom, tag="AB"[i])
+                if chart:
+                    trace_transfer(chart, result["segments"], i)
+                    charts.append(chart)
+            report = transfer_report(inputs, result, drawings, meta.model_dump(), charts)
             with self._lock:
                 self._transfer_sheets = dict(zip(tokens, drawings, strict=True))
                 self._transfer_report = report_id, report
@@ -145,23 +148,30 @@ class LiftApi:
         if not 0 < float(.9 if case.get('limit') is None else case['limit']) <= 1 or not float(case["payload"]) > 0:
             raise ValueError("吊物质量须为正，负荷率上限须在 (0, 1] 内")
         result = run_case(case, self._repo)
-        sheet = elevation_figure(result)
+        sheets = single_sheets(result)
         token = uuid.uuid4().hex
-        self._names[token] = _file_stem((case.get("meta") or {}).get("project"))
+        keys = [token if i==0 else uuid.uuid4().hex for i in range(len(sheets))]
+        drawings = [dict(id=key,title=sheet.title,kind=sheet.meta["kind"],code=sheet.meta["code"],
+                         svg=to_svg(sheet,margin=0),scale=sheet.meta["scale_denom"])
+                    for key,sheet in zip(keys,sheets,strict=True)]
+        report = design_report(result,figures=sheets)
         with self._lock:
-            self._snapshot = token, result, sheet
+            self._names.update(dict.fromkeys([token,*keys],_file_stem((case.get("meta") or {}).get("project"))))
+            self._snapshot = token, result, sheets[0] if sheets else None
+            self._transfer_sheets = dict(zip(keys,sheets,strict=True))
+            self._transfer_report = token,report
         return {"id": token, "cap": result.aux["capability"], "warnings": result.warnings,
-                "load": result.aux.get("load"),
-                "svg": to_svg(sheet, margin=0) if sheet else None,
-                "scale": sheet.meta["scale_denom"] if sheet else None}
+                "load": result.aux.get("load"), "drawings":drawings,
+                "svg": drawings[0]["svg"] if drawings else None,
+                "scale": drawings[0]["scale"] if drawings else None}
 
     def _get(self, token):
         with self._lock:
+            if self._snapshot and token == self._snapshot[0]:
+                return self._snapshot[1:]
             if token in self._transfer_sheets:
                 return None, self._transfer_sheets[token]
-            if not self._snapshot or token != self._snapshot[0]:
-                raise ValueError("结果已变更，请重新计算")
-            return self._snapshot[1:]
+            raise ValueError("结果已变更，请重新计算")
 
     def dxf(self, token):
         _, sheet = self._get(token)
@@ -193,6 +203,19 @@ class LiftApi:
         if fmt not in FORMATS:
             raise ValueError("不支持该导出")
         project = self._names.get(token) or "未命名项目"
+        if fmt == "zip":
+            from io import BytesIO
+            from zipfile import ZIP_DEFLATED, ZipFile
+            buf = BytesIO()
+            with self._lock, ZipFile(buf, "w", ZIP_DEFLATED) as archive:
+                drawings = self.get_drawings(token)
+                if not drawings:
+                    raise ValueError("无可导出的图纸。")
+                for i, drawing in enumerate(drawings,1):
+                    for ext in ("svg","png","dxf"):
+                        content, filename = self.render(drawing["id"],ext)
+                        archive.writestr(f"{ext.upper()}/{i:02d}-{filename}",content)
+            return buf.getvalue(), f"{project}图纸.zip"
         if fmt in REPORT_FORMATS:
             name = f"{project}计算书.{fmt}"
         if fmt == "html":

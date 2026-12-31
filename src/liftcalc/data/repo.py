@@ -107,7 +107,7 @@ class Repo:
 
     def model_capacity(self, brand: str, model: str) -> list[Row]:
         sql = """
-            SELECT cfg.boom_len AS boom_len, cfg.name AS config_name, c.radius AS radius, c.rated_load AS rated_load,
+            SELECT cfg.*, cfg.name AS config_name, c.radius AS radius, c.rated_load AS rated_load,
                    c.boom_angle_deg AS boom_angle, c.lift_height_m AS lift_height, c.source_ref
               FROM crane_capacity c
               JOIN crane_config cfg ON cfg.id = c.config_id

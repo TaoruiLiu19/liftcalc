@@ -12,6 +12,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from liftcalc.crane.capability import DUAL_LIMIT
+from liftcalc.crane.chart import chart_interval
 from liftcalc.lifting.load_geometry import LoadShape, Spreader, vertical_reaction_bounds
 from liftcalc.core.errors import InfeasibleSectionError
 
@@ -581,7 +582,7 @@ def choose_chart(options, gross, samples):
 
     def rank(chart):
         radii, ratings = chart.radii, chart.ratings
-        first, stop = bisect_left(radii, lower), bisect_left(radii, upper) + 1
+        first, stop = chart_interval(radii, lower, upper)
         bucket = ratings[first:stop]
         ratio = max((gross / rating for rating in bucket if rating > 0), default=math.inf)
         covers = radii[0] <= lower and upper <= radii[-1] and all(r > 0 for r in bucket)
@@ -606,7 +607,7 @@ def choose_chart(options, gross, samples):
 
 def check_chart(crane, tag, gross, rows, radii, bucket_check, bounds, witness, segment, diagnostics):
     lower, upper = bounds
-    ratio, missing, overload_in_bucket = bucket_check(bisect_left(radii, lower), bisect_left(radii, upper)+1)
+    ratio, missing, overload_in_bucket = bucket_check(*chart_interval(radii, lower, upper))
     segment["ratios"].append(ratio)
     covered = bool(rows) and radii[0] <= lower and upper <= radii[-1]
     observed_low, observed_high = min(witness), max(witness)

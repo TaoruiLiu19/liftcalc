@@ -12,6 +12,8 @@ export type Model = {
   hook_main_t: number | null
   main_hooks: MainHook[]
 }
+export type Gear = {name:string; mass_kg:number; swl_t:number}
+export type GearEntry = Gear & {id:string}
 export type Sling = {
   index: number
   name: string
@@ -20,12 +22,14 @@ export type Sling = {
   run: number
   length: number
   angle_deg: number
-  share: number
-  force_t: number
-  equilibrium_min_kn: number
-  equilibrium_max_kn: number
+  share: number|null
+  force_t: number|null
+  equilibrium_min_kn: number|null
+  equilibrium_max_kn: number|null
 }
 export type LoadSummary = {
+  gear?: {mass_t:number;pending:boolean;pending_reason?:string;rows:(Gear & {slot:string;length:number;status:string;demand_t:number|null})[]}
+  pose?: {tilt:number; dx:number; dy:number}
   length_m: number
   width_m: number
   height_m: number
@@ -39,11 +43,12 @@ export type LoadSummary = {
   angle_ok: boolean
   spreader?: {
     mass_t:number
-    lower:{index:number; length:number; force_kn:number; min_kn:number; max_kn:number}[]
+    label?:string
+    lower:{index:number; length:number; force_kn:number|null; min_kn:number|null; max_kn:number|null}[]
   }
   slings: Sling[]
-  max_force_t: number
-  min_force_t: number
+  max_force_t: number|null
+  min_force_t: number|null
   max_angle_deg: number
   min_angle_deg: number
   required_lift_height_m: number
@@ -52,6 +57,7 @@ export type LoadSummary = {
   notes: string[]
 }
 export type Snapshot = {
+  drawings?: {id:string;code:string;title:string;svg:string;scale:number|null}[]
   id: string
   svg: string | null
   scale: number | null
@@ -114,6 +120,7 @@ export type TransferResult = {
 }
 export type TransferOutcome = TransferResult | { status: 'unplanned'; report_id: string; summary: string; reasons: string[] }
 export interface Api {
+  gear_catalogue?(entries?:GearEntry[]):Promise<GearEntry[]>
   calculate(input: { kind: 'rail.transfer'; meta?: CaseAttribution; transfer: unknown }): Promise<TransferOutcome>
   save_project?(project:unknown): Promise<boolean>
   models(): Promise<Model[]>
