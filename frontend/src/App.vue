@@ -171,7 +171,7 @@ function presetPins(face: 'x' | 'y' | 'top') {
 }
 const legacyBeam = computed(()=>form.useBeam && form.beamKind==='legacy')
 const beamCount=computed(()=>form.beamKind==='small'?Number(form.beamCount):1)
-const cross=computed(()=>form.beamKind==='small'&&form.beamDirection==='y')
+const cross=computed(()=>form.beamKind!=='legacy'&&form.beamDirection==='y')
 const bars=computed(()=>form.useBeam&&!legacyBeam.value&&form.beamKind!=='frame')
 const basket=computed(()=>form.useBeam&&!legacyBeam.value&&form.connection==='basket')
 const layout=computed(()=>!form.useBeam||legacyBeam.value?undefined:{
@@ -184,21 +184,50 @@ const pins=computed(()=>basket.value?[+form.bandA,+form.bandB,+form.bandA,+form.
   const sign=i<2?1:-1
   return {x:cross.value?sign*halfLength.value:v,y:cross.value?v:sign*halfDepth.value,z:halfHeight.value}
 }):form.pins)
-function setDefaults(){
+// Once edited or loaded from a project, the physical beam keeps its dimensions.
+let presetSize=false
+watch(()=>[form.beamLength,form.beamWidth,form.upperSpan,form.lowerSpan,form.topSpacing,form.beamSpacing],
+  ()=>{presetSize=false},{flush:'sync'})
+function sizeForDirection(){
   const u=cross.value?+form.depth:+form.length,v=cross.value?+form.length:+form.depth
   if(!(u>0&&v>0))return
   const fmt=(v:number)=>String(+v.toFixed(4))
   form.beamLength=fmt(u);form.beamWidth=form.beamKind==='frame'?fmt(v+.4):'0.25'
-  form.beamHeight='0.25';form.beamSpacing=fmt(v);form.topSpacing=fmt(v)
+  form.beamSpacing=fmt(v);form.topSpacing=fmt(v)
   form.upperSpan=+fmt(.6*u);form.lowerSpan=fmt(.8*u)
-  form.bandA=fmt(.4*u);form.bandB=fmt(-.4*u)
+  presetSize=true
+}
+function presetBands(){
+  const u=cross.value?+form.depth:+form.length
+  if(u>0){
+    form.bandA=String(+(.4*u).toFixed(4))
+    form.bandB=String(-Number(form.bandA))
+  }
+}
+function setDefaults(){
+  sizeForDirection()
+  form.beamHeight='0.25'
+  presetBands()
   presetPins('top')
-
 }
 watch(()=>form.useBeam,on=>{
   if(on&&!form.pins.length)setDefaults()
 },{flush:'sync'})
-watch(()=>[form.beamKind,form.beamDirection] as const,()=>{if(form.useBeam&&!legacyBeam.value)setDefaults()})
+watch(()=>form.beamKind,()=>{if(form.useBeam&&!legacyBeam.value)setDefaults()})
+watch(()=>form.beamDirection,()=>{
+  if(!layout.value)return
+  if(presetSize)sizeForDirection()
+  presetBands()
+  // Local axes exchange places. Reorder the pins without moving them on the cargo.
+  if(form.pins.length===4){
+    const [a,b,c,d]=form.pins
+    form.pins=[a,c,b,d]
+    if(!basket.value){
+      const {T2,T3,...rest}=form.gear
+      form.gear={...rest,...(T2?{T3:T2}:{}),...(T3?{T2:T3}:{})}
+    }
+  }
+})
 const beamRise = computed(() => form.useBeam ? +form.beamRise : 0)
 const sideOffset = computed(() => Math.min(...pins.value.filter(p=>p.z<halfHeight.value)
   .map(p=>1000*Math.max(Math.abs(p.x)-halfLength.value,Math.abs(p.y)-halfDepth.value))))
@@ -288,7 +317,8 @@ const geometryIssue = computed(() => {
   if (layout.value) {
     const v=layout.value
     if (!(v.length_m>0&&v.width_m>0&&v.height_m>0&&v.height_m<beamRise.value))return '梁长、梁宽和挂点高差须为正，梁下挂点应高于吊物顶面。'
-    if(!bars.value&&pins.value.some(p=>Math.abs(p.x-cg.value.x)>v.length_m/2+1e-7||Math.abs(p.y-cg.value.y)>v.width_m/2+1e-7))return '框架梁外形未覆盖全部下挂点，请调整梁长、梁宽或吊点。'
+    const spanX=cross.value?v.width_m:v.length_m, spanY=cross.value?v.length_m:v.width_m
+    if(!bars.value&&pins.value.some(p=>Math.abs(p.x-cg.value.x)>spanX/2+1e-7||Math.abs(p.y-cg.value.y)>spanY/2+1e-7))return '框架梁外形未覆盖全部下挂点，请调整梁长、梁宽或吊点。'
     if(bars.value&&!(+form.upperSpan>0&&+form.upperSpan<=v.length_m&&v.lower_span_m>0&&v.lower_span_m<=v.length_m))return '上吊耳间距和下孔间距须为正且不超过梁长。'
     if(beamCount.value===2&&!form.autoSpacing&&Math.min(v.spacing_m,+form.topSpacing)<=v.width_m)return '两根独立梁的中心距须大于梁宽。'
     if(basket.value&&(!(form.bandA!==''&&form.bandB!=='')||Math.max(Math.abs(+form.bandA),Math.abs(+form.bandB))>(cross.value?halfDepth.value:halfLength.value)))return '请在货物范围内填写两道托底带位置。'
@@ -531,10 +561,11 @@ async function save(fmt: string) {
               <option v-if="legacyBeam" value="legacy">原工程 · 垂直下索</option>
               <option value="frame">框架梁</option><option value="large">大扁担梁</option><option value="small">小扁担梁</option>
             </select></label>
-            <div v-if="form.beamKind==='small'" class="pair">
-              <label>使用数量<select v-model.number="form.beamCount"><option :value="1">单根</option><option :value="2">双根独立</option></select></label>
-              <label>布置方向<select v-model="form.beamDirection"><option value="x">纵向 · 沿长</option><option value="y">横向 · 沿宽</option></select></label>
+            <div v-if="!legacyBeam" :class="{pair:form.beamKind==='small'}">
+              <label v-if="form.beamKind==='small'">使用数量<select v-model.number="form.beamCount"><option :value="1">单根</option><option :value="2">双根独立</option></select></label>
+              <label>布置方向<select v-model="form.beamDirection"><option value="x">纵向 · 沿货物长度 X</option><option value="y">横向 · 沿货物宽度 Y</option></select></label>
             </div>
+            <p v-if="!legacyBeam" class="muted">梁长沿 {{cross?'Y':'X'}} 轴，梁宽沿 {{cross?'X':'Y'}} 轴。切换方向会重排挂点编号并重设托底带位置，请复核。</p>
             <label v-if="!legacyBeam">货物连接方式<select v-model="form.connection"><option value="surface">表面挂点</option><option value="basket">托底</option></select></label>
           </template>
           <button v-if="!form.useBeam && !form.equalLegs" type="button" @click="form.equalLegs=true">改用等长吊索计算倾角</button>
@@ -556,8 +587,8 @@ async function save(fmt: string) {
                 <template v-if="beamCount===2">
                   <label>两梁间距<select v-model="form.autoSpacing"><option :value="true">对称悬挂估算</option><option :value="false">实测投影间距</option></select></label>
                   <template v-if="!form.autoSpacing">
-                    <label>两梁上耳横距 / m<input type="number" step="any" required v-model="form.topSpacing"/></label>
-                    <label>两梁下孔横距 / m<input type="number" step="any" required v-model="form.beamSpacing"/></label>
+                    <label>两梁上耳间距 / m<input type="number" step="any" required v-model="form.topSpacing"/></label>
+                    <label>两梁下孔间距 / m<input type="number" step="any" required v-model="form.beamSpacing"/></label>
                   </template>
                 </template>
                 <template v-if="bars">
@@ -565,7 +596,7 @@ async function save(fmt: string) {
                   <label>选用下孔间距 / m<input type="number" step="any" required v-model="form.lowerSpan"/></label>
                 </template>
               </div>
-              <p v-if="beamCount===2&&form.autoSpacing" class="muted">要求四点同高、关于重心对称，按等重梁及上下挂点中点作为梁重心。<span v-if="previewSlingHeight>beamRise">两梁上耳横距 {{(spacing.upper[0]*2).toFixed(3)}} m，下孔横距 {{(spacing.lower[0]*2).toFixed(3)}} m，须核实实梁姿态。</span></p>
+              <p v-if="beamCount===2&&form.autoSpacing" class="muted">要求四点同高、关于重心对称，按等重梁及上下挂点中点作为梁重心。<span v-if="previewSlingHeight>beamRise">两梁上耳间距 {{(spacing.upper[0]*2).toFixed(3)}} m，下孔间距 {{(spacing.lower[0]*2).toFixed(3)}} m，须核实实梁姿态。</span></p>
               <p class="muted">{{beamCount}} 根合计 {{(+form.beamMass*beamCount).toFixed(3)}} t。{{bars?'下索分别连接选用挂孔，按各根独立受拉计算。':'四角独立等长上索分别汇入吊钩，下索竖直。'}}梁系中心按吊物重心投影对齐。</p>
               <button type="button" @click="setDefaults">按吊物尺寸重置布置</button>
               <div class="pair" v-if="basket">
@@ -580,7 +611,7 @@ async function save(fmt: string) {
             <p class="muted">按吊梁与吊物重心竖向对齐计算。选取一组初始位置，再按实际销孔中心修改坐标。侧面预设外伸 0.15 m。</p>
             </template>
             <template v-if="!basket">
-            <p v-if="bars" class="muted">P1、P3 接梁正向下孔，P2、P4 接负向下孔。双根梁按 P1、P2 与 P3、P4 分组。</p>
+            <p v-if="bars" class="muted">P1、P3 接梁 +{{cross?'Y':'X'}} 端，P2、P4 接 −{{cross?'Y':'X'}} 端。双根梁按 P1、P2 与 P3、P4 分组。</p>
             <div class="pin-presets">
               <button type="button" @click="presetPins('y')">两长侧面</button>
               <button type="button" @click="presetPins('x')">两端面</button>

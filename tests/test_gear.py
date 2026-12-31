@@ -31,7 +31,8 @@ def sample(kind="large", count=1, basket=False, direction="x"):
     load["cg"]=dict(x=0,y=0,z=0)
     beam=load["spreader"]
     beam.update(rise_m=3,layout=dict(kind=kind,count=count,direction=direction,
-                connection="basket" if basket else "surface",length_m=6,width_m=3.2 if kind=="frame" else .3,
+                connection="basket" if basket else "surface",length_m=6 if direction=="x" else 3,
+                width_m=(3.2 if direction=="x" else 6.2) if kind=="frame" else .3,
                 height_m=.3,lower_span_m=x*2,spacing_m=y*2))
     beam["points"]=[dict(x=a if direction=="x" else b,y=b if direction=="x" else a,z=1.25)
                     for a,b in ((x,y),(-x,y),(x,-y),(-x,-y))]
@@ -54,6 +55,7 @@ def test_catalogue(tmp_path):
 
 
 @pytest.mark.parametrize("kind,count,direction",[("frame",1,"x"),("large",1,"x"),("small",1,"x"),
+                                                 ("frame",1,"y"),("large",1,"y"),
                                                  ("small",1,"y"),("small",2,"x"),("small",2,"y")])
 @pytest.mark.parametrize("basket",[False,True])
 def test_layout_and_reports(repo,kind,count,basket,direction):
@@ -67,6 +69,22 @@ def test_layout_and_reports(repo,kind,count,basket,direction):
     assert len(summary["spreader"].get("bands",[]))==2*int(basket)
     assert out["cap"]["required"]==pytest.approx(10+.616+(.3+.8+.025*(2+basket))*1.1)
     assert len(out["drawings"])==3
+    beam=summary["spreader"]
+    assert beam["layout"]["direction"]==direction
+    if direction=="y":
+        assert "横向" in beam["label"]
+        assert summary["slings"][0]["y"] == pytest.approx(
+            (beam["layout"]["length_m"] if kind=="frame" else beam["upper_span_m"])/2)
+        assert beam["joins"][0][1]==pytest.approx(1.2)
+        assert "吊梁受力侧视图" in [p.content.split(" · ")[0] for p in
+            api._get(out["drawings"][2]["id"])[1].primitives if hasattr(p,"content")]
+        if basket:
+            assert beam["bands"][0]["length"]==pytest.approx(11)
+        if kind=="large":
+            assert beam["joins"][0]==beam["joins"][2]
+            assert beam["joins"][0][0]==pytest.approx(0)
+        if kind=="frame":
+            assert summary["slings"][0]["x"]==pytest.approx(3.1)
     if count==2:
         assert summary["balance_issue"] and not out["cap"]["ok"]
         assert summary["gear"]["rows"][0]["demand_t"] is None
@@ -149,3 +167,11 @@ def test_lower_angle_and_clearance(repo):
         p["y"]*=1.1
     with pytest.raises(InputError,match="顶边"):
         run_case(c,repo)
+
+
+def test_transverse_frame_checks_both_cargo_axes(repo):
+    for dim,value in (("length_m",2.2),("width_m",5.8)):
+        case=sample("frame",direction="y")
+        case["load"]["spreader"]["layout"][dim]=value
+        with pytest.raises(InputError,match="框架梁外形"):
+            run_case(case,repo)

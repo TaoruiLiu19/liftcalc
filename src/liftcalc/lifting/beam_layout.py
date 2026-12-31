@@ -83,8 +83,8 @@ def configure(load, spec):
     basket = layout.connection == "basket"
     along = layout.direction == "x"
     span = spec.upper_span_m
-    if (layout.kind != "small" and (twin or not along)) or (frame and span):
-        raise InputError("请核对吊梁类型、方向和上吊点数量")
+    if (layout.kind != "small" and twin) or (frame and span):
+        raise InputError("请核对吊梁类型、梁数量和上吊点数量")
     if not frame and (not span or max(span,layout.lower_span_m)>layout.length_m):
         raise InputError("扁担梁上、下挂点间距不可超过梁长")
     if not twin and (layout.auto_spacing or layout.upper_spacing_m):
@@ -123,7 +123,8 @@ def configure(load, spec):
     if twin and min(upper_gap,lower_gap)<=layout.width_m:
         raise InputError("两根独立吊梁的投影重叠，请复核梁宽与间距")
     if frame:
-        if any(abs(x-cx)>layout.length_m/2+1e-7 or abs(y-cy)>layout.width_m/2+1e-7 for x,y,_ in pins):
+        span_x,span_y = (layout.length_m,layout.width_m) if along else (layout.width_m,layout.length_m)
+        if any(abs(x-cx)>span_x/2+1e-7 or abs(y-cy)>span_y/2+1e-7 for x,y,_ in pins):
             raise InputError("框架梁外形未覆盖全部下挂点，请调整尺寸")
         joins=[(x,y,low) for x,y,_ in pins]
         upper=[point(i*layout.length_m/2,j*layout.width_m/2,z) for i,j in dirs]
@@ -201,7 +202,7 @@ def configure(load, spec):
         beam.update(included_angle_deg=angle_low,governing_pair=pair)
         notes.append(f"共用下挂孔的 T{pair[0]} 与 T{pair[1]} 空间夹角最大，为 {angle_low:.2f}°。")
     if twin:
-        notes.append(f"两梁上、下挂点横向间距分别为 {upper_gap:.3f} m 和 {lower_gap:.3f} m。按等重梁、梁重心在上下挂点中间计算。"
+        notes.append(f"两梁上、下挂点沿 {'Y' if along else 'X'} 轴间距分别为 {upper_gap:.3f} m 和 {lower_gap:.3f} m。按等重梁、梁重心在上下挂点中间计算。"
                      + ("间距按对称自由悬挂估算，须复核实物孔距和倾斜条件。" if layout.auto_spacing else "间距取输入值。"))
     if "balance_issue" in load:
         notes[0]=load["balance_issue"]+"仅显示几何，不给出静力拉力或据此选型。"

@@ -101,6 +101,32 @@ const model = computed(() => {
     a:hook, b:at(props.joins?.[i]??atBeam(lug)), lug:at(lug),
     angle: Math.atan2(lug.y-props.cg.y,lug.x-props.cg.x),
   }))
+  // At a projected intersection compare actual depth on both legs. Only
+  // interrupt the farther stroke, leaving both physical end points intact.
+  const lowerDashes = slings.map((s,i)=>{
+    if(!props.joins || !beams.length)return
+    const depth=(p:{x:number;y:number})=>p.x*Math.sin(yaw)+p.y*Math.cos(yaw)
+    const atDepth=(n:number,t:number)=>depth(props.joins![n])*(1-t)+depth(lugs[n])*t
+    const dx=s.lug.x-s.b.x, dy=s.lug.y-s.b.y, length=Math.hypot(dx,dy)
+    const gaps:number[]=[]
+    slings.forEach((q,j)=>{
+      const ux=q.lug.x-q.b.x, uy=q.lug.y-q.b.y, det=dx*uy-dy*ux
+      if(Math.abs(det)<1e-6)return
+      const x=q.b.x-s.b.x,y=q.b.y-s.b.y
+      const t=(x*uy-y*ux)/det, u=(x*dy-y*dx)/det
+      if(t>0&&t<1&&u>0&&u<1&&atDepth(i,t)>atDepth(j,u)+1e-6)gaps.push(t*length)
+    })
+    if(!gaps.length)return
+    const dash:number[]=[]
+    let end=0
+    for(const pos of gaps.sort((a,b)=>a-b)){
+      const radius=Math.min(6,pos/2,(length-pos)/2)
+      if(pos-radius<end)continue
+      dash.push(pos-radius-end,2*radius)
+      end=pos+radius
+    }
+    return [...dash,length,0].join(' ')
+  })
   const upperLegs = props.upper?.map(q=>({a:hook,b:at({...q,z:hz+(props.beamRise||0)})})) ?? slings
   const topRing=frameTop.map((p,i)=>({p,a:slings[i].angle})).sort((a,b)=>a.a-b.a).map(({p})=>p.x+','+p.y).join(' ')
   const ring = [...slings].sort((a,b)=>a.angle-b.angle).map(s=>s.b)
@@ -139,7 +165,7 @@ const model = computed(() => {
     })
     pinLabels.push(position ?? candidates[0])
   }
-  return { topRing,frameTop,beams,bands,box, edges, axes, slings, upperLegs, beam, pinLabels, hook, cg, origin, labels, scale, L, B, H, hx, hy, hz }
+  return { lowerDashes,topRing,frameTop,beams,bands,box, edges, axes, slings, upperLegs, beam, pinLabels, hook, cg, origin, labels, scale, L, B, H, hx, hy, hz }
 })
 </script>
 
@@ -184,7 +210,7 @@ const model = computed(() => {
         <polygon v-if="frame" :points="model.beam" fill="none" stroke="#006157" stroke-width="2"/>
         <polygon v-if="!model.beams.length" :points="model.beam" fill="none" stroke="#348ba6" stroke-width="5" stroke-linejoin="round" />
         <g v-for="(s,i) in model.slings" :key="i">
-          <line :x1="s.b.x" :y1="s.b.y" :x2="s.lug.x" :y2="s.lug.y" />
+          <line :x1="s.b.x" :y1="s.b.y" :x2="s.lug.x" :y2="s.lug.y" :stroke-dasharray="model.lowerDashes[i]" />
           <circle v-if="model.beams.length" :cx="s.b.x" :cy="s.b.y" r="3" class="load-pin"/>
           <circle :cx="s.lug.x" :cy="s.lug.y" r="3.5" class="load-pin"/>
         </g>

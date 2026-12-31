@@ -247,7 +247,7 @@ def rigging(result,total):
             if view==plan and beam and beam.get("layout"):
                 continue
             fig.add(Line(*view(q),*h,SLING))
-            if beam and view==front and len(upper)==2:
+            if beam and len(upper)==2 and view==(side if beam.get("layout",{}).get("direction")=="y" else front):
                 fig.add(Circle(*view(q),.85,BEAM,filled=True))
                 marks.append((view(q),f"U{j}"))
         for i,q in enumerate(pins):
@@ -289,17 +289,26 @@ def beam_sheet(result,total):
     _,pins,upper,hook,cg = geometry(load)
     joins = beam.get("joins") or [(x,y,upper[0][2]) for x,y,_ in pins]
     outline = [p for line in paths(beam) for p in line] if beam.get("layout") else []
-    (x0,x1),(y0,y1),_ = [(min(v),max(v)) for v in zip(*(joins+upper+outline))]
+    # Keep the beam axis horizontal in both views. Coordinates in the table
+    # and the independent axonometric projection remain in the cargo frame.
+    cross = beam.get("layout",{}).get("direction") == "y"
+    axis = 1 if cross else 0
+    def local(p):
+        return (p[1],-p[0]) if cross else (p[0],p[1])
+    (x0,x1),(y0,y1) = [(min(v),max(v)) for v in zip(*map(local,joins+upper+outline))]
     limit = min(170/(x1-x0),46/(y1-y0))
     n = next((s for s in sorted((5,10,15,20,25,30,40,75,*SCALE_LADDER)) if 1000/s<=limit),math.ceil(1000/limit))
     k = 1000/n
     fig = page(result,3,"吊梁布置及受力图","beam",total,n)
     fig.add(Text(405,281,beam.get("label", f"{len(upper)} 根上索 · 4 根垂直下索"),3.6,BEAM,"right"),
-            Line(262,271,262,104,"THIN"), Text(146,265,"吊梁受力主视图",3.6,"TEXT","center"),
-            Text(146,169,"吊点布置俯视图",3.6,"TEXT","center"))
+            Line(262,271,262,104,"THIN"), Text(146,265,"吊梁受力侧视图 · +Y 向右" if cross else "吊梁受力主视图",3.6,"TEXT","center"),
+            Text(146,169,"吊点布置俯视图 · +Y 向右，−X 向上" if cross else "吊点布置俯视图",3.6,"TEXT","center"))
+    def paper_x(u):
+        return 146+k*(u-(x1+x0)/2)
     def plan(q):
-        return 146+k*(q[0]-(x1+x0)/2),137+k*(q[1]-(y1+y0)/2)
-    l,r = plan((x0,0))[0],plan((x1,0))[0]
+        u,v = local(q)
+        return paper_x(u),137+k*(v-(y1+y0)/2)
+    l,r = paper_x(x0),paper_x(x1)
     if beam.get("layout"):
         draw_body(fig,beam,plan)
         draw_body(fig,beam,lambda p:(plan(p)[0],215+(p[2]-upper[0][2])*k))
@@ -311,7 +320,7 @@ def beam_sheet(result,total):
     for pts,prefix in ((joins,"B"),(upper,"U")):
         groups = {}
         for i,p in enumerate(pts,1):
-            groups.setdefault(p[0],[]).append(str(i))
+            groups.setdefault(p[axis],[]).append(str(i))
             fig.add(Circle(*plan(p),1.55 if prefix=="U" else .8,
                            FORCE if prefix=="U" else SLING,filled=prefix=="B"))
             if prefix=="B" and keys[i-1] not in keys[:i-1]:
@@ -319,17 +328,22 @@ def beam_sheet(result,total):
             elif prefix=="U" and (len(upper)==2 or beam.get("layout")):
                 marks.append((plan(p),prefix+str(i)))
         for x,inds in groups.items():
-            a = plan((x,0))[0]
+            a = paper_x(x)
             if prefix=="U":
-                length = math.hypot(hook[0]-x,hook[2]-upper[0][2])
-                tip = a+25*(hook[0]-x)/length,215+25*(hook[2]-upper[0][2])/length
+                length = math.hypot(hook[axis]-x,hook[2]-upper[0][2])
+                tip = a+25*(hook[axis]-x)/length,215+25*(hook[2]-upper[0][2])/length
                 arrow(fig,(a,215),tip)
                 marks.append((tip,"U"+"/".join(inds)))
             else:
                 by = 215-k*(upper[0][2]-joins[0][2]) if beam.get("layout") else 211
-                for dx in {pins[int(i)-1][0]-x for i in inds}:
-                    tip=(a+20*dx/math.hypot(dx,joins[0][2]-pins[int(inds[0])-1][2]),by-20)
-                    arrow(fig,(a,by),tip,SLING)
+                directions = set()
+                for i in inds:
+                    pin = pins[int(i)-1]
+                    dx,dz = pin[axis]-x, joins[0][2]-pin[2]
+                    length = math.hypot(dx,dz)
+                    directions.add((dx/length,dz/length))
+                for du,dz in sorted(directions):
+                    arrow(fig,(a,by),(a+20*du,by-20*dz),SLING)
                 marks.append(((a,by-20),"T"+"/".join(inds)))
     weights = {}
     for p,name in beam_weights(beam,cg):

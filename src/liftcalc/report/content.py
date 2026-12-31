@@ -113,7 +113,7 @@ def load_section(load):
         if spec["kind"]!="frame":
             rows.append(("下挂孔选用间距",number(spec["lower_span_m"]," m")))
         if spec["count"]==2:
-            rows.append(("两梁上 / 下挂点横向间距",number(spec["upper_spacing_m"]," m")+" / "+number(spec["spacing_m"]," m")))
+            rows.append((f"两梁上 / 下挂点间距（沿 {'Y' if spec['direction']=='x' else 'X'} 轴）",number(spec["upper_spacing_m"]," m")+" / "+number(spec["spacing_m"]," m")))
         for i,band in enumerate(beam.get("bands",[]),1):
             rows.append((f"B{i} 托底带几何展开长",number(band["length"]," m")))
     if beam and beam.get("upper_span_m"):
